@@ -1,0 +1,255 @@
+// prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PrinterStatus {
+  ACTIVE
+  MAINTENANCE
+  OFFLINE
+}
+
+enum MaterialCode {
+  PLA
+  PETG
+  ABS
+  RESIN_STD
+}
+
+enum OrderStatus {
+  DRAFT
+  PROCESSING
+  AWAITING_APPROVAL
+  CONFIRMED
+  COMPLETED
+  NEEDS_REVISION
+  CANCELLED
+}
+
+enum QuotationStatus {
+  PENDING_APPROVAL
+  APPROVED
+  SENT_READY
+  REJECTED
+}
+
+enum AgentRunStatus {
+  RUNNING
+  AWAITING_APPROVAL
+  COMPLETED
+  REJECTED
+  FAILED
+}
+
+enum LogStepType {
+  THOUGHT
+  TOOL_CALL
+  TOOL_RESULT
+  ERROR
+  CHECKPOINT
+}
+
+enum ScheduleStatus {
+  RESERVED
+  PRINTING
+  DONE
+  CANCELLED
+}
+
+enum PostProcessing {
+  NONE
+  BASIC_SANDING
+  PAINTING
+  ASSEMBLY
+}
+
+model Printer {
+  id                  String          @id @default(uuid()) @db.Uuid
+  name                String          @db.VarChar(100)
+  brand               String          @db.VarChar(50)
+  model               String          @db.VarChar(100)
+  status              PrinterStatus   @default(ACTIVE)
+  supported_materials MaterialCode[]
+  power_watt          Int             @default(150)
+  build_volume_mm     String          @db.VarChar(50)
+  created_at          DateTime        @default(now())
+  updated_at          DateTime        @updatedAt
+
+  schedules           MachineSchedule[]
+  quotations          Quotation[]
+
+  @@map("printers")
+}
+
+model Filament {
+  id                       String       @id @default(uuid()) @db.Uuid
+  material_code            MaterialCode
+  brand                    String       @db.VarChar(50)
+  color_name               String       @db.VarChar(50)
+  color_hex                String       @db.VarChar(7)
+  stock_grams              Decimal      @db.Decimal(10, 2)
+  reserved_grams           Decimal      @default(0) @db.Decimal(10, 2)
+  price_per_spool_idr      Int
+  spool_weight_grams       Int          @default(1000)
+  density_g_cm3            Decimal      @db.Decimal(5, 3)
+  time_factor_min_per_gram Decimal      @db.Decimal(6, 3)
+  setup_overhead_min       Int          @default(10)
+  updated_at               DateTime     @updatedAt
+
+  @@unique([material_code, color_name, brand])
+  @@map("filaments")
+}
+
+model AppSetting {
+  key         String   @id @db.VarChar(100)
+  value       String   @db.VarChar(255)
+  description String?  @db.VarChar(255)
+  updated_at  DateTime @updatedAt
+
+  @@map("app_settings")
+}
+
+model Customer {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @db.VarChar(100)
+  contact      String   @db.VarChar(100)
+  is_synthetic Boolean  @default(true)
+  created_at   DateTime @default(now())
+
+  orders       Order[]
+
+  @@map("customers")
+}
+
+model ModelFile {
+  id                String   @id @default(uuid()) @db.Uuid
+  original_name     String   @db.VarChar(255)
+  storage_path      String   @db.VarChar(500)
+  file_format       String   @db.VarChar(20)
+  size_bytes        Int
+  geometry_metadata Json?
+  uploaded_at       DateTime @default(now())
+
+  orders            Order[]
+
+  @@map("model_files")
+}
+
+model Order {
+  id              String         @id @default(uuid()) @db.Uuid
+  order_code      String         @unique @db.VarChar(20)
+  customer_id     String         @db.Uuid
+  model_file_id   String?        @db.Uuid
+  material_code   MaterialCode
+  color_name      String         @db.VarChar(50)
+  quantity        Int
+  post_processing PostProcessing @default(NONE)
+  deadline        DateTime
+  notes           String?        @db.Text
+  status          OrderStatus    @default(DRAFT)
+  created_at      DateTime       @default(now())
+  updated_at      DateTime       @updatedAt
+
+  customer        Customer       @relation(fields: [customer_id], references: [id])
+  model_file      ModelFile?     @relation(fields: [model_file_id], references: [id])
+  quotations      Quotation[]
+  agent_runs      AgentRun[]
+  schedules       MachineSchedule[]
+
+  @@index([status])
+  @@map("orders")
+}
+
+model AgentRun {
+  id               String         @id @default(uuid()) @db.Uuid
+  order_id         String         @db.Uuid
+  status           AgentRunStatus @default(RUNNING)
+  checkpoint_state Json?
+  failure_reason   String?        @db.VarChar(255)
+  started_at       DateTime       @default(now())
+  finished_at      DateTime?
+  model_name       String         @db.VarChar(50)
+  total_tokens     Int?
+
+  order            Order          @relation(fields: [order_id], references: [id])
+  logs             AgentExecutionLog[]
+  quotation        Quotation?
+
+  @@index([order_id])
+  @@map("agent_runs")
+}
+
+model Quotation {
+  id                   String          @id @default(uuid()) @db.Uuid
+  quotation_code       String          @unique @db.VarChar(20)
+  order_id             String          @db.Uuid
+  agent_run_id         String          @unique @db.Uuid
+  printer_id           String?         @db.Uuid
+  status               QuotationStatus @default(PENDING_APPROVAL)
+  material_code        MaterialCode
+  color_name           String          @db.VarChar(50)
+  quantity             Int
+  filament_grams_total Decimal         @db.Decimal(10, 2)
+  print_minutes_total  Int
+  proposed_start       DateTime?
+  proposed_end         DateTime?
+  hpp_idr              Int
+  rounded_price_idr    Int
+  margin_percent       Decimal         @db.Decimal(5, 2)
+  reasoning_summary    String          @db.Text
+  reject_reason        String?         @db.VarChar(500)
+  approved_by          String?         @db.VarChar(100)
+  approved_at          DateTime?
+  created_at           DateTime        @default(now())
+  updated_at           DateTime        @updatedAt
+
+  order                Order           @relation(fields: [order_id], references: [id])
+  agent_run            AgentRun        @relation(fields: [agent_run_id], references: [id])
+  printer              Printer?        @relation(fields: [printer_id], references: [id])
+  schedule             MachineSchedule?
+
+  @@index([status])
+  @@map("quotations")
+}
+
+model MachineSchedule {
+  id           String         @id @default(uuid()) @db.Uuid
+  printer_id   String         @db.Uuid
+  order_id     String         @db.Uuid
+  quotation_id String         @unique @db.Uuid
+  starts_at    DateTime
+  ends_at      DateTime
+  status       ScheduleStatus @default(RESERVED)
+  created_at   DateTime       @default(now())
+
+  printer      Printer        @relation(fields: [printer_id], references: [id])
+  order        Order          @relation(fields: [order_id], references: [id])
+  quotation    Quotation      @relation(fields: [quotation_id], references: [id])
+
+  @@index([printer_id, starts_at])
+  @@map("machine_schedules")
+}
+
+model AgentExecutionLog {
+  id          String      @id @default(uuid()) @db.Uuid
+  run_id      String      @db.Uuid
+  step_index  Int
+  step_type   LogStepType
+  content     String      @db.Text
+  tool_name   String?     @db.VarChar(100)
+  tool_input  Json?
+  tool_output Json?
+  duration_ms Int?
+  created_at  DateTime    @default(now())
+
+  run         AgentRun    @relation(fields: [run_id], references: [id])
+
+  @@unique([run_id, step_index])
+  @@map("agent_execution_logs")
+}

@@ -1,0 +1,156 @@
+import { Prisma } from "@prisma/client";
+import { appendNextCheckpointLog } from "@/lib/agent/logger";
+import { db } from "@/lib/db";
+import { AppError, ERROR_CODES } from "@/lib/errors";
+import { addMinutes } from "@/lib/utils/time";
+
+export type EditQuotationInput = {
+  rounded_price_idr?: number;
+  printer_id?: string;
+  proposed_start?: string;
+};
+
+export async function editPendingQuotation(
+  quotationId: string,
+  input: EditQuotationInput
+) {
+  return db.$transaction(
+    async (tx) => {
+      const existing = await tx.quotation.findUnique({
+        where: { id: quotationId },
+        include: { printer: true },
+      });
+
+      if (!existing) {
+        throw new AppError(
+          ERROR_CODES.NOT_FOUND,
+          "Quotation tidak ditemukan.",
+          404
+        );
+      }
+
+      if (existing.status !== "PENDING_APPROVAL") {
+        throw new AppError(
+          ERROR_CODES.INVALID_STATE,
+          `Quotation berstatus ${existing.status} dan tidak dapat diubah.`,
+          409
+        );
+      }
+
+      const nextPrinterId = input.printer_id ?? existing.printer_id;
+      const nextStart = input.proposed_start
+        ? new Date(input.proposed_start)
+        : existing.proposed_start;
+      const nextEnd = nextStart
+        ? addMinutes(nextStart, existing.print_minutes_total)
+        : null;
+      const nextPrice = input.rounded_price_idr ?? existing.rounded_price_idr;
+
+      if (nextPrinterId) {
+        const printer = await tx.printer.findUnique({
+          where: { id: nextPrinterId },
+        });
+        if (!printer || printer.status !== "ACTIVE") {
+          throw new AppError(
+            ERROR_CODES.VALIDATION_ERROR,
+            "Mesin printer yang dipilih tidak aktif atau tidak ditemukan.",
+            400
+          );
+        }
+
+        if (!printer.supported_materials.includes(existing.material_code)) {
+          throw new AppError(
+            ERROR_CODES.VALIDATION_ERROR,
+            `Printer ${printer.name} tidak mendukung material ${existing.material_code}.`,
+            400
+          );
+        }
+
+        if (nextStart && nextEnd) {
+          const conflicting = await tx.machineSchedule.findFirst({
+            where: {
+              printer_id: nextPrinterId,
+              status: { not: "CANCELLED" },
+              starts_at: { lt: nextEnd },
+              ends_at: { gt: nextStart },
+            },
+          });
+
+          if (conflicting) {
+            throw new AppError(
+              ERROR_CODES.SLOT_CONFLICT,
+              `Mesin ${printer.name} sudah terjadwal pada rentang waktu tersebut.`,
+              409,
+              { conflicting_schedule_id: conflicting.id }
+            );
+          }
+        }
+      }
+
+      const changes: string[] = [];
+      if (
+        input.rounded_price_idr !== undefined &&
+        input.rounded_price_idr !== existing.rounded_price_idr
+      ) {
+        changes.push(
+          `rounded_price_idr: ${existing.rounded_price_idr} -> ${input.rounded_price_idr}`
+        );
+      }
+      if (
+        input.printer_id !== undefined &&
+        input.printer_id !== existing.printer_id
+      ) {
+        changes.push(
+          `printer_id: ${existing.printer_id ?? "null"} -> ${input.printer_id}`
+        );
+      }
+      if (input.proposed_start !== undefined && nextStart) {
+        const oldIso = existing.proposed_start?.toISOString() ?? "null";
+        changes.push(`proposed_start: ${oldIso} -> ${nextStart.toISOString()}`);
+      }
+
+      const updated = await tx.quotation.update({
+        where: { id: quotationId },
+        data: {
+          rounded_price_idr: nextPrice,
+          printer_id: nextPrinterId,
+          proposed_start: nextStart,
+          proposed_end: nextEnd,
+        },
+        include: {
+          printer: { select: { id: true, name: true } },
+        },
+      });
+
+      if (changes.length > 0) {
+        await appendNextCheckpointLog(
+          existing.agent_run_id,
+          `Draf quotation diperbarui sebelum persetujuan: ${changes.join("; ")}`,
+          undefined,
+          tx
+        );
+      }
+
+      return {
+        id: updated.id,
+        quotation_code: updated.quotation_code,
+        order_id: updated.order_id,
+        status: updated.status,
+        material_code: updated.material_code,
+        color_name: updated.color_name,
+        quantity: updated.quantity,
+        filament_grams_total: Number(updated.filament_grams_total),
+        print_minutes_total: updated.print_minutes_total,
+        printer: updated.printer,
+        proposed_start: updated.proposed_start?.toISOString() ?? null,
+        proposed_end: updated.proposed_end?.toISOString() ?? null,
+        hpp_idr: updated.hpp_idr,
+        rounded_price_idr: updated.rounded_price_idr,
+        margin_percent: Number(updated.margin_percent),
+        reasoning_summary: updated.reasoning_summary,
+        created_at: updated.created_at.toISOString(),
+      };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+  );
+}

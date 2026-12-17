@@ -1,0 +1,53 @@
+import { tool } from "ai";
+import { z } from "zod";
+import { getFilamentProfile } from "@/lib/estimation/filament-profile";
+import { calculateCost } from "@/lib/pricing/cost-calculator";
+import { loadPricingSettings } from "@/lib/pricing/settings";
+
+export const calculatePrintingCost = tool({
+  description:
+    "Menghitung HPP (harga pokok produksi) dalam Rupiah bulat dan harga jual yang disarankan berdasarkan gramasi, durasi cetak, post-processing, dan margin.",
+  parameters: z.object({
+    filament_grams_total: z.number().positive(),
+    material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"]),
+    print_minutes_total: z.number().int().positive(),
+    post_processing: z
+      .enum(["NONE", "BASIC_SANDING", "PAINTING", "ASSEMBLY"])
+      .default("NONE"),
+    margin_percent: z.number().min(0).max(300).default(40),
+  }),
+  execute: async (input) => {
+    try {
+      const [profile, settings] = await Promise.all([
+        getFilamentProfile(input.material_code),
+        loadPricingSettings(),
+      ]);
+
+      if (!profile) {
+        return {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: `Profil harga material ${input.material_code} tidak ditemukan.`,
+          },
+        };
+      }
+
+      return calculateCost({
+        filament_grams_total: input.filament_grams_total,
+        price_per_gram_idr: profile.price_per_gram_idr,
+        print_minutes_total: input.print_minutes_total,
+        post_processing: input.post_processing,
+        margin_percent: input.margin_percent,
+        settings,
+      });
+    } catch (err: unknown) {
+      return {
+        error: {
+          code: "DB_UNAVAILABLE",
+          message:
+            err instanceof Error ? err.message : "Gagal menghitung biaya cetak.",
+        },
+      };
+    }
+  },
+});

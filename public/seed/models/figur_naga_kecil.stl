@@ -1,0 +1,86 @@
+solid figur_naga_kecil
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 42 30 0
+      vertex 42 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 30 0
+      vertex 42 30 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 55
+      vertex 42 0 55
+      vertex 42 30 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 55
+      vertex 42 30 55
+      vertex 0 30 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 42 0 0
+      vertex 42 0 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 42 0 55
+      vertex 0 0 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 42 30 0
+      vertex 0 30 0
+      vertex 0 30 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 42 30 0
+      vertex 0 30 55
+      vertex 42 30 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 55
+      vertex 0 30 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 30 55
+      vertex 0 30 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 42 0 0
+      vertex 42 30 0
+      vertex 42 30 55
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 42 0 0
+      vertex 42 30 55
+      vertex 42 0 55
+    endloop
+  endfacet
+endsolid figur_naga_kecil
