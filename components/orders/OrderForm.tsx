@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Box,
@@ -35,6 +35,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { uploadModelFile } from "@/lib/client/upload-model";
+import type { ReadyPrinter } from "@/lib/printers/service";
 import { cn } from "@/lib/utils";
 import { FINISHING_LABEL, MATERIAL_LABEL } from "@/lib/utils/labels";
 import {
@@ -155,15 +156,22 @@ function FieldError({ message }: { message?: string }) {
 export function OrderForm({
   customers,
   filaments,
+  readyPrinters,
   email,
   isSeller,
 }: {
   customers: CustomerOption[];
   filaments: FilamentOption[];
+  readyPrinters: ReadyPrinter[];
   email: string;
   isSeller: boolean;
 }) {
   const router = useRouter();
+  const visibleMaterials = isSeller
+    ? MATERIALS
+    : MATERIALS.filter(({ code }) =>
+        filaments.some((f) => f.material_code === code && f.printable)
+      );
   const [inputMode, setInputMode] = useState<"upload" | "sculta">("upload");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(
@@ -172,7 +180,9 @@ export function OrderForm({
   const [generatedModel, setGeneratedModel] =
     useState<GeneratedModelInfo | null>(null);
   const [customerId, setCustomerId] = useState<string>(customers[0]?.id ?? "");
-  const [materialCode, setMaterialCode] = useState("PLA");
+  const [materialCode, setMaterialCode] = useState(
+    visibleMaterials[0]?.code ?? "PLA"
+  );
   const [chosenColor, setColorName] = useState("Putih");
   const [quantity, setQuantity] = useState("1");
   const [postProcessing, setPostProcessing] = useState<string>("NONE");
@@ -184,6 +194,17 @@ export function OrderForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRedirecting, setIsRedirecting] = useState(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const locked = isSubmitting || isRedirecting;
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   const colors = filaments.filter((f) => f.material_code === materialCode);
   const inStock = colors.filter((f) => f.available_grams >= 1);
@@ -235,6 +256,7 @@ export function OrderForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (locked) return;
     setSubmitError(null);
 
     const parsed = orderFormSchema.safeParse({
@@ -302,14 +324,18 @@ export function OrderForm({
         throw new Error(orderData.error?.message ?? "Gagal membuat pesanan.");
       }
 
+      setIsRedirecting(true);
       toast.success(`Pesanan ${orderData.order_code ?? ""} berhasil dibuat.`);
-      router.push(`/orders/${orderData.id}`);
+      const target = `/orders/${orderData.id}`;
+      router.replace(target);
+      redirectTimerRef.current = setTimeout(() => {
+        window.location.assign(target);
+      }, 1500);
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Terjadi kesalahan saat menyimpan.";
       setSubmitError(message);
       toast.error(message);
-    } finally {
       setIsSubmitting(false);
     }
   }
@@ -323,7 +349,14 @@ export function OrderForm({
         title={isSeller ? "Buat pesanan" : "Pesan cetakan"}
         description="Tiga bagian, semuanya bisa diubah sebelum dikirim"
       />
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] xl:gap-8">
+      <fieldset
+        disabled={locked}
+        className={cn(
+          "m-0 min-w-0 border-0 p-0",
+          locked && "pointer-events-none opacity-65"
+        )}
+      >
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] xl:gap-8">
         <div className="min-w-0 space-y-4">
           <Section
             number={1}
@@ -390,6 +423,7 @@ export function OrderForm({
               <TabsContent value="sculta">
                 <ScultaModelGenerator
                   generated={generatedModel}
+                  isSeller={isSeller}
                   onGenerated={(model, promptUsed) => {
                     setGeneratedModel(model);
                     setSelectedFile(null);
@@ -404,29 +438,59 @@ export function OrderForm({
           </Section>
 
           <Section number={3} title="Detail cetakan">
-            <ChoiceCards
-              legend="Bahan"
-              name="material"
-              value={materialCode}
-              onChange={setMaterialCode}
-              choices={MATERIALS.map(({ code, note }) => {
-                const options = filaments.filter(
-                  (f) => f.material_code === code
-                );
-                const printable = options.some((f) => f.printable);
-                return {
-                  value: code,
-                  label: MATERIAL_LABEL[code],
-                  note:
-                    options.length === 0
-                      ? "Belum tersedia"
-                      : printable
-                        ? note
-                        : "Mesinnya dirawat",
-                  disabled: !printable,
-                };
-              })}
-            />
+            {visibleMaterials.length > 0 ? (
+              <ChoiceCards
+                legend="Bahan"
+                name="material"
+                value={materialCode}
+                onChange={setMaterialCode}
+                choices={visibleMaterials.map(({ code, note }) => {
+                  const options = filaments.filter(
+                    (f) => f.material_code === code
+                  );
+                  const printable = options.some((f) => f.printable);
+                  return {
+                    value: code,
+                    label: MATERIAL_LABEL[code],
+                    note:
+                      options.length === 0
+                        ? "Belum tersedia"
+                        : printable
+                          ? note
+                          : "Tidak ready",
+                    disabled: !printable,
+                  };
+                })}
+              />
+            ) : (
+              <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                Belum ada mesin berstatus Ready saat ini. Silakan coba lagi
+                nanti.
+              </p>
+            )}
+            {!isSeller && readyPrinters.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Mesin siap cetak (Ready)</p>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {readyPrinters.map((printer) => (
+                    <li
+                      key={printer.id}
+                      className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs"
+                    >
+                      <p className="font-semibold text-neutral-900">
+                        {printer.name}
+                      </p>
+                      <p className="mt-0.5 text-neutral-600">
+                        {printer.build_volume_mm} mm •{" "}
+                        {printer.supported_materials
+                          .map((m) => MATERIAL_LABEL[m])
+                          .join(", ")}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {colors.length > 0 && (
               <ChoiceCards
                 legend={`Warna ${MATERIAL_LABEL[materialCode]}`}
@@ -578,17 +642,19 @@ export function OrderForm({
               <FormError message={submitError} />
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={locked}
                 className={cn(pillPrimary, "min-h-12 w-full")}
               >
-                {isSubmitting && (
+                {locked && (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
                 )}
-                {isSubmitting
-                  ? "Mengirim"
-                  : isSeller
-                    ? "Simpan pesanan"
-                    : "Kirim pesanan"}
+                {isRedirecting
+                  ? "Membuka detail pesanan..."
+                  : isSubmitting
+                    ? "Mengirim..."
+                    : isSeller
+                      ? "Simpan pesanan"
+                      : "Kirim pesanan"}
               </button>
               {!isSeller && (
                 <p className="text-center text-xs text-ink-soft">
@@ -599,6 +665,7 @@ export function OrderForm({
           </div>
         </Panel>
       </div>
+      </fieldset>
     </form>
   );
 }

@@ -28,10 +28,13 @@ const workInclude = {
 type Work = Prisma.MachineScheduleGetPayload<{ include: typeof workInclude }>;
 
 function describeWork(work: Work, hex: Map<string, string>) {
-  const { order, quotation } = work;
+  const { order } = work;
   const printing = work.status === "PRINTING" && work.actual_start !== null;
-  const finishBy = printing
-    ? addMinutes(work.actual_start!, quotation.max_print_minutes)
+  const sellerMinutes = work.seller_estimated_minutes;
+  const hasSellerDuration =
+    printing && sellerMinutes !== null && sellerMinutes > 0;
+  const finishBy = hasSellerDuration
+    ? addMinutes(work.actual_start!, sellerMinutes)
     : work.ends_at;
   return {
     id: work.id,
@@ -48,8 +51,8 @@ function describeWork(work: Work, hex: Map<string, string>) {
     starts_at: (work.actual_start ?? work.starts_at).toISOString(),
     ends_at: (work.actual_end ?? finishBy).toISOString(),
     late: printing && finishBy.getTime() < Date.now(),
-    progress: printing
-      ? printProgress(work.actual_start!, quotation.print_minutes_total)
+    progress: hasSellerDuration
+      ? printProgress(work.actual_start!, sellerMinutes)
       : null,
   };
 }

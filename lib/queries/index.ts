@@ -6,7 +6,7 @@ import { AppError, ERROR_CODES } from "@/lib/errors";
 import { downPaymentOf, paidTotal } from "@/lib/payments/balance";
 import { checkFulfillable } from "@/lib/payments/fulfillment";
 import { explainQuote } from "@/lib/quotations/compute-quote";
-import { printProgress } from "@/lib/utils/progress";
+import { buyerProgressDuration, printProgress } from "@/lib/utils/progress";
 import { addMinutes } from "@/lib/utils/time";
 
 export function colorKey(item: { material_code: string; color_name: string }) {
@@ -137,9 +137,14 @@ export async function listBuyerOrders(customerId: string) {
     const schedule = order.schedules[0];
     const startedAt =
       order.status === "PRINTING" ? schedule?.actual_start : null;
+    const buyerMinutes = buyerProgressDuration(
+      schedule?.seller_estimated_minutes
+    );
     const finishBy =
-      startedAt && bill
-        ? addMinutes(startedAt, bill.max_print_minutes)
+      order.status === "PRINTING"
+        ? startedAt && buyerMinutes !== null
+          ? addMinutes(startedAt, buyerMinutes)
+          : null
         : order.status === "CONFIRMED"
           ? schedule?.ends_at
           : null;
@@ -149,8 +154,8 @@ export async function listBuyerOrders(customerId: string) {
       color_hex: hex.get(colorKey(order)) ?? null,
       shape: modelShape(order.model_file?.geometry_metadata),
       progress:
-        startedAt && bill
-          ? printProgress(startedAt, bill.print_minutes_total)
+        startedAt && buyerMinutes !== null
+          ? printProgress(startedAt, buyerMinutes)
           : null,
       finish_by: finishBy?.toISOString() ?? null,
       refund_idr:
@@ -297,6 +302,7 @@ export async function getOrderDetail(orderId: string) {
             starts_at: q.schedule.starts_at.toISOString(),
             ends_at: q.schedule.ends_at.toISOString(),
             status: q.schedule.status,
+            seller_estimated_minutes: q.schedule.seller_estimated_minutes,
             actual_start: q.schedule.actual_start?.toISOString() ?? null,
             actual_end: q.schedule.actual_end?.toISOString() ?? null,
           }
@@ -379,6 +385,9 @@ export async function getBuyerOrderDetail(orderId: string, customerId: string) {
   const hex = await loadColorHex();
   const bill = order.quotations[0];
   const schedule = bill?.schedule;
+  const buyerMinutes = buyerProgressDuration(
+    schedule?.seller_estimated_minutes
+  );
   const preview =
     bill && order.status === "AWAITING_PAYMENT"
       ? await checkFulfillable({
@@ -389,8 +398,10 @@ export async function getBuyerOrderDetail(orderId: string, customerId: string) {
       : null;
   const finishBy =
     preview?.finish ??
-    (schedule?.actual_start && bill
-      ? addMinutes(schedule.actual_start, bill.max_print_minutes)
+    (order.status === "PRINTING"
+      ? schedule?.actual_start && buyerMinutes !== null
+        ? addMinutes(schedule.actual_start, buyerMinutes)
+        : null
       : schedule?.ends_at) ??
     null;
   const paid = paidTotal(order.payments);
@@ -405,8 +416,10 @@ export async function getBuyerOrderDetail(orderId: string, customerId: string) {
     color_hex: hex.get(colorKey(order)) ?? null,
     shape: modelShape(order.model_file?.geometry_metadata),
     progress:
-      order.status === "PRINTING" && schedule?.actual_start
-        ? printProgress(schedule.actual_start, bill.print_minutes_total)
+      order.status === "PRINTING" &&
+      schedule?.actual_start &&
+      buyerMinutes !== null
+        ? printProgress(schedule.actual_start, buyerMinutes)
         : null,
     post_processing: order.post_processing,
     deadline: order.deadline.toISOString(),

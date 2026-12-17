@@ -57,6 +57,31 @@ describe("calculateCost and IDR rounding", () => {
     expect(roundUpToMultiple(614501, 500)).toBe(615000);
   });
 
+  it("applies custom finishing labor and pricing weights from settings", () => {
+    const result = calculateCost({
+      filament_grams_total: 20,
+      price_per_gram_idr: 200,
+      print_minutes_total: 60,
+      post_processing: "PAINTING",
+      margin_percent: 25,
+      settings: {
+        ...DEFAULT_PRICING_SETTINGS,
+        electricity_tariff_idr_per_kwh: 2000,
+        machine_depreciation_idr_per_hour: 4000,
+        failure_buffer_percent: 10,
+        price_rounding_idr: 1000,
+        post_processing_painting_idr: 25000,
+      },
+    });
+
+    // filament = 4000, electricity = 300, depreciation = 4000, labor = 25000
+    // subtotal = 33300, failure_buffer = 3330, hpp = 36630
+    // suggested = round(36630 * 1.25) = 45788 -> rounded to 1000 = 46000
+    expect(result.cost_breakdown_idr.labor_post_processing).toBe(25000);
+    expect(result.hpp_idr).toBe(36630);
+    expect(result.rounded_price_idr).toBe(46000);
+  });
+
   it("has no @prisma/client import in cost-calculator.ts", () => {
     const src = fs.readFileSync(
       path.resolve(process.cwd(), "lib/pricing/cost-calculator.ts"),

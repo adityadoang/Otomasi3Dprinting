@@ -134,6 +134,21 @@ export async function resetDemoData(
         value: "15",
         description: "Cadangan berat dan waktu untuk harga maksimal",
       },
+      {
+        key: "post_processing_basic_sanding_idr",
+        value: "5000",
+        description: "Biaya finishing amplas",
+      },
+      {
+        key: "post_processing_painting_idr",
+        value: "15000",
+        description: "Biaya finishing cat",
+      },
+      {
+        key: "post_processing_assembly_idr",
+        value: "10000",
+        description: "Biaya finishing rakit",
+      },
     ],
   });
 
@@ -599,6 +614,7 @@ export async function resetDemoData(
       quotation_id: quotPrinting.id,
       starts_at: startPrinting,
       ends_at: endPrinting,
+      seller_estimated_minutes: quotePrinting.print_minutes_total,
       actual_start: startPrinting,
       status: "PRINTING",
     },

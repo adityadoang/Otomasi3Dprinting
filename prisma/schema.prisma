@@ -283,9 +283,10 @@ model MachineSchedule {
   starts_at      DateTime
   ends_at        DateTime
   status         ScheduleStatus @default(RESERVED)
-  filament_id    String?        @db.Uuid
-  reserved_grams Decimal        @default(0) @db.Decimal(10, 2)
-  actual_start   DateTime?
+  filament_id              String?        @db.Uuid
+  reserved_grams           Decimal        @default(0) @db.Decimal(10, 2)
+  seller_estimated_minutes Int?
+  actual_start             DateTime?
   actual_end     DateTime?
   created_at     DateTime       @default(now())
 

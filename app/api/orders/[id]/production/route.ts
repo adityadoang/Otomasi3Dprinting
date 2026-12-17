@@ -6,6 +6,7 @@ import {
   finishPrinting,
   handOverOrder,
   markRefundSent,
+  setPrintDuration,
   startPrinting,
 } from "@/lib/critical-actions/production";
 import { schedulePaidOrder } from "@/lib/critical-actions/schedule-order";
@@ -15,7 +16,18 @@ export const runtime = "nodejs";
 
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("schedule") }),
-  z.object({ action: z.literal("start") }),
+  z.object({
+    action: z.literal("start"),
+    estimated_minutes: z.number().int().positive().max(100_000).optional(),
+  }),
+  z.object({
+    action: z.literal("set_duration"),
+    estimated_minutes: z
+      .number()
+      .int()
+      .positive("Isi perkiraan lama cetak dalam menit.")
+      .max(100_000),
+  }),
   z.object({
     action: z.literal("finish"),
     filament_grams: z
@@ -45,7 +57,12 @@ export async function POST(
         await schedulePaidOrder(orderId);
         break;
       case "start":
-        await startPrinting(orderId);
+        await startPrinting(orderId, {
+          estimated_minutes: body.estimated_minutes,
+        });
+        break;
+      case "set_duration":
+        await setPrintDuration(orderId, body.estimated_minutes);
         break;
       case "finish":
         await finishPrinting(orderId, body);

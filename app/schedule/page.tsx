@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { StatusBadge } from "@/components/agent-trace/StatusBadge";
+import { PrinterManager } from "@/components/seller/PrinterManager";
 import { ScheduleBoard } from "@/components/seller/ScheduleBoard";
 import {
   Fact,
@@ -11,6 +12,7 @@ import {
   pillPrimary,
 } from "@/components/shared/ui";
 import { requireSellerPage } from "@/lib/auth/require-seller-page";
+import { listAllPrinters } from "@/lib/printers/service";
 import { BOARD_DAYS, getScheduleBoard } from "@/lib/queries/seller";
 import { formatDuration } from "@/lib/utils/labels";
 import {
@@ -36,7 +38,10 @@ export default async function SchedulePage({
   const offset = Number.isInteger(requested)
     ? Math.max(-MAX_OFFSET_DAYS, Math.min(MAX_OFFSET_DAYS, requested))
     : 0;
-  const board = await getScheduleBoard(wibDaysFromNow(offset, 0));
+  const [board, allPrinters] = await Promise.all([
+    getScheduleBoard(wibDaysFromNow(offset, 0)),
+    listAllPrinters(),
+  ]);
   const lastDay = addMinutes(
     new Date(board.start),
     (BOARD_DAYS - 1) * 24 * 60
@@ -77,6 +82,8 @@ export default async function SchedulePage({
 
       <div className="space-y-4">
         <ScheduleBoard board={board} />
+
+        <PrinterManager printers={allPrinters} />
 
         <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
           <Panel>

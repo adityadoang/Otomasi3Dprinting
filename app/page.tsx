@@ -11,8 +11,12 @@ import {
   pillOutline,
   pillPrimary,
 } from "@/components/shared/ui";
+import { listReadyPrinters, type ReadyPrinter } from "@/lib/printers/service";
 import { cn } from "@/lib/utils";
+import { MATERIAL_LABEL } from "@/lib/utils/labels";
 import { formatIdr } from "@/lib/utils/money";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "PrintFlow | Jasa cetak 3D dengan harga yang tidak akan naik",
@@ -118,9 +122,22 @@ function ExampleOrder() {
   );
 }
 
-export default function LandingPage() {
+export default async function LandingPage() {
   const saving = EXAMPLE.max - EXAMPLE.final;
   const downPayment = EXAMPLE.max / 2;
+
+  let readyPrinters: ReadyPrinter[] = [];
+  try {
+    readyPrinters = await listReadyPrinters();
+  } catch {
+    readyPrinters = [];
+  }
+  const readyMaterials = new Set(
+    readyPrinters.flatMap((printer) => printer.supported_materials)
+  );
+  const visibleOtherMaterials = OTHER_MATERIALS.filter(([name]) =>
+    readyMaterials.has(name as "PETG" | "ABS")
+  );
 
   return (
     <div className="space-y-16 pb-10 text-neutral-900 sm:space-y-24">
@@ -303,67 +320,108 @@ export default function LandingPage() {
 
       <section id="bahan" className="scroll-mt-20">
         <h2 className="text-3xl font-semibold">Bahan yang bisa kamu pilih</h2>
-        <div className="mt-6 grid gap-4 lg:grid-cols-[4fr_3fr]">
-          <Panel>
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-xl font-semibold">PLA</h3>
-              <span className="text-sm">Rp165 sampai Rp185 per gram</span>
-            </div>
-            <p className="mt-1 text-sm text-neutral-600">
-              Kaku dan rapi, cocok untuk pajangan, pot, dan gantungan kunci
-            </p>
-            <ul className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-              {PLA_COLORS.map(([label, file]) => (
-                <li key={file} className="text-center text-sm">
-                  <Image
-                    src={`/landing/spool-${file}.webp`}
-                    alt=""
-                    width={140}
-                    height={140}
-                    className="mx-auto h-28 w-auto object-contain"
-                  />
-                  {label}
-                </li>
-              ))}
-            </ul>
-          </Panel>
-          <div className="grid gap-4">
-            {OTHER_MATERIALS.map(([name, file, price, text]) => (
-              <Panel key={name} className="flex items-center gap-5">
-                <Image
-                  src={`/landing/${file}.webp`}
-                  alt=""
-                  width={96}
-                  height={96}
-                  className="h-20 w-auto object-contain"
-                />
-                <div>
-                  <h3 className="text-xl font-semibold">{name}</h3>
-                  <p className="text-sm">{price}</p>
-                  <p className="mt-1 text-sm text-neutral-600">{text}</p>
+        {readyMaterials.size > 0 ? (
+          <div className="mt-6 grid gap-4 lg:grid-cols-[4fr_3fr]">
+            {readyMaterials.has("PLA") && (
+              <Panel>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="text-xl font-semibold">PLA</h3>
+                  <span className="text-sm">Rp165 sampai Rp185 per gram</span>
                 </div>
+                <p className="mt-1 text-sm text-neutral-600">
+                  Kaku dan rapi, cocok untuk pajangan, pot, dan gantungan kunci
+                </p>
+                <ul className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                  {PLA_COLORS.map(([label, file]) => (
+                    <li key={file} className="text-center text-sm">
+                      <Image
+                        src={`/landing/spool-${file}.webp`}
+                        alt=""
+                        width={140}
+                        height={140}
+                        className="mx-auto h-28 w-auto object-contain"
+                      />
+                      {label}
+                    </li>
+                  ))}
+                </ul>
               </Panel>
-            ))}
+            )}
+            {visibleOtherMaterials.length > 0 && (
+              <div className="grid gap-4">
+                {visibleOtherMaterials.map(([name, file, price, text]) => (
+                  <Panel key={name} className="flex items-center gap-5">
+                    <Image
+                      src={`/landing/${file}.webp`}
+                      alt=""
+                      width={96}
+                      height={96}
+                      className="h-20 w-auto object-contain"
+                    />
+                    <div>
+                      <h3 className="text-xl font-semibold">{name}</h3>
+                      <p className="text-sm">{price}</p>
+                      <p className="mt-1 text-sm text-neutral-600">{text}</p>
+                    </div>
+                  </Panel>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-[20px] border border-neutral-300 px-5 py-4 sm:px-6">
-          <Image
-            src="/landing/resin-abu.webp"
-            alt=""
-            width={64}
-            height={64}
-            className="h-14 w-auto object-contain"
-          />
-          <div className="min-w-0 flex-1 basis-40">
-            <h3 className="font-semibold">Resin</h3>
+        ) : (
+          <Panel className="mt-6">
             <p className="text-sm text-neutral-600">
-              Untuk detail sangat halus. Mesinnya sedang dirawat.
+              Belum ada mesin yang berstatus Ready saat ini.
             </p>
+          </Panel>
+        )}
+        {readyMaterials.has("RESIN_STD") && (
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-[20px] border border-neutral-300 px-5 py-4 sm:px-6">
+            <Image
+              src="/landing/resin-abu.webp"
+              alt=""
+              width={64}
+              height={64}
+              className="h-14 w-auto object-contain"
+            />
+            <div className="min-w-0 flex-1 basis-40">
+              <h3 className="font-semibold">Resin</h3>
+              <p className="text-sm text-neutral-600">
+                Untuk detail sangat halus dan permukaan mulus.
+              </p>
+            </div>
+            <span className="inline-flex h-6 items-center rounded-lg bg-emerald-100 px-2 text-xs font-medium text-emerald-800">
+              Ready
+            </span>
           </div>
-          <span className="inline-flex h-6 items-center rounded-lg bg-red-100 px-2 text-xs font-medium text-red-700">
-            Belum tersedia
-          </span>
-        </div>
+        )}
+        {readyPrinters.length > 0 && (
+          <div className="mt-8">
+            <h3 className="text-xl font-semibold">Mesin yang siap mencetak</h3>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {readyPrinters.map((printer) => (
+                <Panel key={printer.id} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-semibold">{printer.name}</p>
+                    <span className="inline-flex h-6 items-center rounded-lg bg-emerald-100 px-2 text-xs font-medium text-emerald-800">
+                      Ready
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-600">
+                    {printer.brand} {printer.model} • Area cetak{" "}
+                    {printer.build_volume_mm} mm
+                  </p>
+                  <p className="text-xs text-ink-soft">
+                    Bahan:{" "}
+                    {printer.supported_materials
+                      .map((m) => MATERIAL_LABEL[m])
+                      .join(", ")}
+                  </p>
+                </Panel>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="grid items-center gap-8 md:grid-cols-2">

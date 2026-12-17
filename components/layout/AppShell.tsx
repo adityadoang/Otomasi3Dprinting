@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Package,
   Play,
+  SlidersHorizontal,
   Spool,
 } from "lucide-react";
 import { LogoutButton } from "@/components/auth/LogoutButton";
@@ -21,6 +22,7 @@ const SELLER_NAV = [
   { href: "/orders", label: "Pesanan", icon: Package },
   { href: "/schedule", label: "Jadwal Mesin", icon: CalendarDays },
   { href: "/inventory", label: "Stok Filamen", icon: Spool },
+  { href: "/settings", label: "Pengaturan Harga", icon: SlidersHorizontal },
   { href: "/demo", label: "Demo", icon: Play },
   { href: "/about", label: "Tentang", icon: Info },
 ];

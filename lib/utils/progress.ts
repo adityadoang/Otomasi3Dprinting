@@ -1,3 +1,15 @@
+/** Tambahan waktu di tampilan pembeli di atas durasi yang diisi penjual. */
+export const BUYER_PROGRESS_BUFFER_MINUTES = 60;
+
+/** Durasi progress di tampilan pembeli; null bila penjual belum mengisi durasi. */
+export function buyerProgressDuration(
+  sellerMinutes: number | null | undefined
+): number | null {
+  return sellerMinutes != null && sellerMinutes > 0
+    ? sellerMinutes + BUYER_PROGRESS_BUFFER_MINUTES
+    : null;
+}
+
 /** Kemajuan cetak dari waktu berjalan. Tidak pernah 100% sebelum penjual menutupnya. */
 export function printProgress(
   startedAt: Date | string,

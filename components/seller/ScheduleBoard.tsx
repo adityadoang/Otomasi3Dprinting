@@ -3,7 +3,7 @@ import { Wrench } from "lucide-react";
 import { ColorDot, Panel } from "@/components/shared/ui";
 import { BOARD_DAYS, type ScheduleBoardData } from "@/lib/queries/seller";
 import { cn } from "@/lib/utils";
-import { MATERIAL_LABEL } from "@/lib/utils/labels";
+import { MATERIAL_LABEL, PRINTER_STATUS_LABEL } from "@/lib/utils/labels";
 import {
   addMinutes,
   formatWibDay,
@@ -242,9 +242,7 @@ export function ScheduleBoard({ board }: { board: ScheduleBoardData }) {
                   <div className="relative flex h-full items-center gap-3 rounded-xl bg-red-100 px-4 text-sm text-red-700">
                     <Wrench className="h-4 w-4" strokeWidth={1.5} aria-hidden />
                     <span className="flex-1 font-medium">
-                      {printer.status === "MAINTENANCE"
-                        ? "Sedang dirawat"
-                        : "Mesin tidak aktif"}
+                      {PRINTER_STATUS_LABEL[printer.status] ?? "Rusak"}
                     </span>
                     {printer.blocked_orders.length > 0 && (
                       <span className="text-xs">

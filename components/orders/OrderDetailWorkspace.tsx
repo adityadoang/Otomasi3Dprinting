@@ -68,6 +68,7 @@ export type OrderDetailData = {
       starts_at: string;
       ends_at: string;
       status: string;
+      seller_estimated_minutes: number | null;
     } | null;
   })[];
   agent_runs: {
@@ -338,6 +339,9 @@ export function OrderDetailWorkspace({
               orderStatus={order.status}
               quotation={latestQuotation}
               scheduled={Boolean(latestQuotation.schedule)}
+              sellerEstimatedMinutes={
+                latestQuotation.schedule?.seller_estimated_minutes ?? null
+              }
               money={order}
               onActionComplete={() => {
                 void refreshOrder();

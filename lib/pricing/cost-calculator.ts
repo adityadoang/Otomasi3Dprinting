@@ -30,6 +30,32 @@ export type CalculateCostOutput = {
   rounded_price_idr: number;
 };
 
+function finishingLaborIdr(
+  postProcessing: PostProcessingType,
+  settings: PricingSettings
+): number {
+  switch (postProcessing) {
+    case "BASIC_SANDING":
+      return (
+        settings.post_processing_basic_sanding_idr ??
+        POST_PROCESSING_LABOR_IDR.BASIC_SANDING
+      );
+    case "PAINTING":
+      return (
+        settings.post_processing_painting_idr ??
+        POST_PROCESSING_LABOR_IDR.PAINTING
+      );
+    case "ASSEMBLY":
+      return (
+        settings.post_processing_assembly_idr ??
+        POST_PROCESSING_LABOR_IDR.ASSEMBLY
+      );
+    case "NONE":
+    default:
+      return 0;
+  }
+}
+
 export function calculateCost(input: CalculateCostInput): CalculateCostOutput {
   const hours = input.print_minutes_total / 60;
   const printerKw = input.printer_kw ?? DEFAULT_PRINTER_KW;
@@ -43,7 +69,10 @@ export function calculateCost(input: CalculateCostInput): CalculateCostOutput {
   const machineDepreciation = Math.round(
     hours * input.settings.machine_depreciation_idr_per_hour
   );
-  const laborPostProcessing = POST_PROCESSING_LABOR_IDR[input.post_processing];
+  const laborPostProcessing = finishingLaborIdr(
+    input.post_processing,
+    input.settings
+  );
 
   const subtotal =
     filament + electricity + machineDepreciation + laborPostProcessing;

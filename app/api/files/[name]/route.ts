@@ -20,6 +20,7 @@ export async function GET(
     return new Response(file, {
       headers: {
         "Content-Type": contentTypeFor(name),
+        "Content-Disposition": "inline",
         "Cache-Control": "private, max-age=3600",
         "X-Content-Type-Options": "nosniff",
       },

@@ -94,12 +94,20 @@ function FinishCard({ order }: { order: BuyerOrderDetail }) {
     return (
       <Panel>
         <h2 className="font-semibold">Selesai paling lambat</h2>
-        <p className="mt-1 text-4xl font-semibold tracking-tight">
-          {order.finish_by && formatWibTime(order.finish_by)} WIB
-        </p>
-        <p className="mt-1 text-sm text-neutral-600">
-          {order.finish_by && formatWibDate(order.finish_by)}
-        </p>
+        {order.finish_by ? (
+          <>
+            <p className="mt-1 text-4xl font-semibold tracking-tight">
+              {formatWibTime(order.finish_by)} WIB
+            </p>
+            <p className="mt-1 text-sm text-neutral-600">
+              {formatWibDate(order.finish_by)}
+            </p>
+          </>
+        ) : (
+          <p className="mt-1 text-sm text-neutral-600">
+            Menunggu perkiraan durasi dari penjual
+          </p>
+        )}
       </Panel>
     );
   }

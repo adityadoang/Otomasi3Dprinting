@@ -19,9 +19,12 @@ const SELLER_ROUTES = [
   "llm/status/route.ts",
   "orders/[id]/agent-runs/route.ts",
   "orders/[id]/production/route.ts",
+  "printers/[id]/route.ts",
+  "printers/route.ts",
   "quotations/[id]/approve/route.ts",
   "quotations/[id]/reject/route.ts",
   "quotations/[id]/route.ts",
+  "settings/pricing/route.ts",
 ];
 
 const routes = fs

@@ -78,10 +78,12 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export function ScultaModelGenerator({
   generated,
+  isSeller = false,
   onGenerated,
   onClear,
 }: {
   generated: GeneratedModelInfo | null;
+  isSeller?: boolean;
   onGenerated: (model: GeneratedModelInfo, promptUsed: string) => void;
   onClear: () => void;
 }) {
@@ -429,17 +431,19 @@ export function ScultaModelGenerator({
               )}
             </div>
 
-            <a
-              href={generated.stl_url}
-              download={generated.original_name}
-              className={cn(
-                buttonVariants({ variant: "outline", size: "xs" }),
-                "gap-1"
-              )}
-            >
-              <Download className="h-3 w-3" />
-              <span>Unduh STL</span>
-            </a>
+            {isSeller && (
+              <a
+                href={generated.stl_url}
+                download={generated.original_name}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "xs" }),
+                  "gap-1"
+                )}
+              >
+                <Download className="h-3 w-3" />
+                <span>Unduh STL</span>
+              </a>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-2 text-xs">
@@ -467,7 +471,7 @@ export function ScultaModelGenerator({
             </div>
           </div>
 
-          {editablePipe.trim().length > 0 && (
+          {isSeller && editablePipe.trim().length > 0 && (
             <div>
               <button
                 type="button"

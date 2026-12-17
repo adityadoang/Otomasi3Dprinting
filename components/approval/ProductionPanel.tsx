@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { postJson } from "@/lib/client/post-json";
-import { PAYMENT_LABEL } from "@/lib/utils/labels";
+import { formatDuration, PAYMENT_LABEL } from "@/lib/utils/labels";
 import { formatIdr } from "@/lib/utils/money";
+import { BUYER_PROGRESS_BUFFER_MINUTES } from "@/lib/utils/progress";
 import type { QuotationItem } from "./ApprovalGate";
 
 export type SellerPayments = {
@@ -29,6 +30,7 @@ export function ProductionPanel({
   orderStatus,
   quotation,
   scheduled,
+  sellerEstimatedMinutes,
   money,
   onActionComplete,
 }: {
@@ -36,12 +38,20 @@ export function ProductionPanel({
   orderStatus: string;
   quotation: QuotationItem;
   scheduled: boolean;
+  sellerEstimatedMinutes: number | null;
   money: SellerPayments;
   onActionComplete: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [startMinutes, setStartMinutes] = useState("");
+  const [durationMinutes, setDurationMinutes] = useState(
+    sellerEstimatedMinutes !== null ? String(sellerEstimatedMinutes) : ""
+  );
   const { refund, paid_idr: paid } = money;
   const balance = Math.max(0, (quotation.final_price_idr ?? 0) - paid);
+  const parsedDuration = Number(durationMinutes);
+  const hasValidDuration =
+    Number.isInteger(parsedDuration) && parsedDuration > 0;
 
   async function act(body: Record<string, unknown>, done: string) {
     setBusy(true);
@@ -54,6 +64,37 @@ export function ProductionPanel({
       setBusy(false);
       onActionComplete();
     }
+  }
+
+  function startPrint(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = startMinutes.trim();
+    if (trimmed) {
+      const minutes = Number(trimmed);
+      if (!Number.isInteger(minutes) || minutes <= 0) {
+        toast.error("Perkiraan durasi cetak harus bilangan bulat positif.");
+        return;
+      }
+      void act(
+        { action: "start", estimated_minutes: minutes },
+        "Cetakan dimulai dan durasi untuk pembeli sudah diatur."
+      );
+      return;
+    }
+    void act({ action: "start" }, "Cetakan dimulai.");
+  }
+
+  function saveDuration(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const minutes = Number(durationMinutes);
+    if (!Number.isInteger(minutes) || minutes <= 0) {
+      toast.error("Isi durasi cetak dalam menit (bilangan bulat positif).");
+      return;
+    }
+    void act(
+      { action: "set_duration", estimated_minutes: minutes },
+      "Durasi cetak disimpan. Progress pembeli sudah aktif."
+    );
   }
 
   function finish(event: React.FormEvent<HTMLFormElement>) {
@@ -111,51 +152,119 @@ export function ProductionPanel({
           </>
         )}
         {orderStatus === "CONFIRMED" && scheduled && (
-          <Button
-            disabled={busy}
-            onClick={() => act({ action: "start" }, "Cetakan dimulai.")}
-          >
-            {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-            Mulai cetak
-          </Button>
-        )}
-        {orderStatus === "PRINTING" && (
-          <form onSubmit={finish} className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              Isi pemakaian sebenarnya. Harga akhir dihitung dari sini dan tidak
-              akan melewati harga maksimal.
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="grams">Filamen terpakai (g)</Label>
-                <Input
-                  id="grams"
-                  name="grams"
-                  type="number"
-                  min={0.1}
-                  step={0.1}
-                  required
-                  defaultValue={quotation.filament_grams_total}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="minutes">Lama cetak (menit)</Label>
-                <Input
-                  id="minutes"
-                  name="minutes"
-                  type="number"
-                  min={1}
-                  step={1}
-                  required
-                  defaultValue={quotation.print_minutes_total}
-                />
-              </div>
+          <form onSubmit={startPrint} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="start-estimated-minutes">
+                Perkiraan durasi cetak (menit, opsional)
+              </Label>
+              <Input
+                id="start-estimated-minutes"
+                type="number"
+                min={1}
+                max={100000}
+                step={1}
+                placeholder={`Mis. ${quotation.print_minutes_total}`}
+                value={startMinutes}
+                onChange={(e) => setStartMinutes(e.target.value)}
+              />
+              <p className="text-xs text-ink-soft">
+                Progress bar di sisi pembeli baru tampil setelah durasi ini
+                diisi (tampilan pembeli otomatis +{BUYER_PROGRESS_BUFFER_MINUTES}{" "}
+                menit).
+              </p>
             </div>
             <Button type="submit" disabled={busy}>
               {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-              Selesai cetak
+              Mulai cetak
             </Button>
           </form>
+        )}
+        {orderStatus === "PRINTING" && (
+          <div className="space-y-5">
+            <form
+              onSubmit={saveDuration}
+              className="space-y-3 rounded-xl bg-neutral-100 p-3.5"
+            >
+              <p className="text-sm font-medium">
+                Durasi cetak (untuk progress pembeli)
+              </p>
+              {sellerEstimatedMinutes === null && (
+                <p className="rounded-md bg-amber-100 p-2.5 text-xs text-amber-900">
+                  Progress pembeli belum muncul sebelum durasi cetak diisi.
+                </p>
+              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="estimated-minutes">
+                  Durasi dari penjual (menit)
+                </Label>
+                <Input
+                  id="estimated-minutes"
+                  type="number"
+                  min={1}
+                  max={100000}
+                  step={1}
+                  required
+                  placeholder={`Mis. ${quotation.print_minutes_total}`}
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(e.target.value)}
+                  className="bg-white"
+                />
+                {hasValidDuration && (
+                  <p className="text-xs text-neutral-600">
+                    Tampilan pembeli (+1 jam):{" "}
+                    <strong>
+                      {formatDuration(
+                        parsedDuration + BUYER_PROGRESS_BUFFER_MINUTES
+                      )}
+                    </strong>
+                  </p>
+                )}
+              </div>
+              <Button type="submit" size="sm" variant="outline" disabled={busy}>
+                {busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Simpan durasi
+              </Button>
+            </form>
+
+            <form onSubmit={finish} className="space-y-3 border-t pt-4">
+              <p className="text-sm text-muted-foreground">
+                Isi pemakaian sebenarnya. Harga akhir dihitung dari sini dan
+                tidak akan melewati harga maksimal.
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="grams">Filamen terpakai (g)</Label>
+                  <Input
+                    id="grams"
+                    name="grams"
+                    type="number"
+                    min={0.1}
+                    step={0.1}
+                    required
+                    defaultValue={quotation.filament_grams_total}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="minutes">Lama cetak (menit)</Label>
+                  <Input
+                    id="minutes"
+                    name="minutes"
+                    type="number"
+                    min={1}
+                    step={1}
+                    required
+                    defaultValue={
+                      sellerEstimatedMinutes ?? quotation.print_minutes_total
+                    }
+                  />
+                </div>
+              </div>
+              <Button type="submit" disabled={busy}>
+                {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                Selesai cetak
+              </Button>
+            </form>
+          </div>
         )}
         {orderStatus === "READY" && (
           <Button

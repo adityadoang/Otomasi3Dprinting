@@ -72,7 +72,9 @@ function PrintingJob({ work }: { work: ScheduledWork }) {
         />
       </div>
       <div className="mt-4 flex items-baseline justify-between gap-2">
-        <p className="text-2xl font-semibold">{percent}%</p>
+        <p className="text-2xl font-semibold">
+          {work.progress !== null ? `${percent}%` : "Menunggu durasi"}
+        </p>
         <p className="text-xs text-neutral-600">
           {work.quantity > 1
             ? `Buah ke-${currentUnit(percent, work.quantity)} dari ${work.quantity}`
@@ -158,7 +160,7 @@ export default async function DashboardPage() {
           <Stat
             label="Sedang dicetak"
             value={String(printing.length)}
-            note={`dari ${printers.total} mesin${printers.maintenance ? `, ${printers.maintenance} dirawat` : ""}`}
+            note={`dari ${printers.total} mesin${printers.maintenance ? `, ${printers.maintenance} tidak ready` : ""}`}
             href="/schedule"
           />
           <Stat

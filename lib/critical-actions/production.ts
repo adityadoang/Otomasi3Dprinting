@@ -3,6 +3,7 @@ import { AppError, ERROR_CODES } from "@/lib/errors";
 import { paidTotal, reconcileRefund } from "@/lib/payments/balance";
 import { computeFinalPrice } from "@/lib/quotations/compute-quote";
 import { serializable } from "@/lib/transaction";
+import { addMinutes } from "@/lib/utils/time";
 
 function invalid(message: string) {
   return new AppError(ERROR_CODES.INVALID_STATE, message, 409);
@@ -26,7 +27,27 @@ async function loadOrder(tx: Prisma.TransactionClient, orderId: string) {
   return { order, quotation: order.quotations[0] };
 }
 
-export async function startPrinting(orderId: string) {
+async function hasSlotConflict(
+  tx: Prisma.TransactionClient,
+  schedule: { id: string; printer_id: string },
+  window: { starts_at: Date; ends_at: Date }
+) {
+  const blocked = await tx.machineSchedule.count({
+    where: {
+      id: { not: schedule.id },
+      printer_id: schedule.printer_id,
+      status: { not: "CANCELLED" },
+      starts_at: { lt: window.ends_at },
+      ends_at: { gt: window.starts_at },
+    },
+  });
+  return blocked > 0;
+}
+
+export async function startPrinting(
+  orderId: string,
+  options?: { estimated_minutes?: number }
+) {
   return serializable(async (tx) => {
     const { order, quotation } = await loadOrder(tx, orderId);
     const schedule = quotation?.schedule;
@@ -41,13 +62,60 @@ export async function startPrinting(orderId: string) {
         `${schedule.printer.name} masih mencetak pesanan lain. Selesaikan dulu pesanan itu.`
       );
     }
+    const now = new Date();
+    const estimated = options?.estimated_minutes;
+    const hasEstimated =
+      estimated !== undefined && Number.isInteger(estimated) && estimated > 0;
+    const nextEnd = hasEstimated ? addMinutes(now, estimated) : null;
+    const conflict = nextEnd
+      ? await hasSlotConflict(tx, schedule, { starts_at: now, ends_at: nextEnd })
+      : true;
+
     await tx.machineSchedule.update({
       where: { id: schedule.id },
-      data: { status: "PRINTING", actual_start: new Date() },
+      data: {
+        status: "PRINTING",
+        actual_start: now,
+        ...(hasEstimated ? { seller_estimated_minutes: estimated } : {}),
+        ...(nextEnd && !conflict ? { ends_at: nextEnd } : {}),
+      },
     });
     await tx.order.update({
       where: { id: order.id },
       data: { status: "PRINTING" },
+    });
+  });
+}
+
+export async function setPrintDuration(
+  orderId: string,
+  estimatedMinutes: number
+) {
+  if (!Number.isInteger(estimatedMinutes) || estimatedMinutes <= 0) {
+    throw new AppError(
+      ERROR_CODES.VALIDATION_ERROR,
+      "Isi perkiraan lama cetak dalam menit.",
+      400
+    );
+  }
+  return serializable(async (tx) => {
+    const { order, quotation } = await loadOrder(tx, orderId);
+    const schedule = quotation?.schedule;
+    if (order.status !== "PRINTING" || !schedule) {
+      throw invalid("Pesanan ini tidak sedang dicetak.");
+    }
+    const start = schedule.actual_start ?? schedule.starts_at;
+    const nextEnd = addMinutes(start, estimatedMinutes);
+    const conflict = await hasSlotConflict(tx, schedule, {
+      starts_at: start,
+      ends_at: nextEnd,
+    });
+    await tx.machineSchedule.update({
+      where: { id: schedule.id },
+      data: {
+        seller_estimated_minutes: estimatedMinutes,
+        ...(!conflict ? { ends_at: nextEnd } : {}),
+      },
     });
   });
 }

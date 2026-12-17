@@ -18,6 +18,12 @@ export const PAYMENT_LABEL: Record<string, string> = {
   BALANCE: "Sisa tagihan",
 };
 
+export const PRINTER_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: "Ready",
+  MAINTENANCE: "Sedang diperbaiki",
+  OFFLINE: "Rusak",
+};
+
 export function formatGrams(grams: number): string {
   return `${grams.toLocaleString("id-ID", { maximumFractionDigits: 1 })} g`;
 }

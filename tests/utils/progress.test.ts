@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { currentUnit, printProgress } from "@/lib/utils/progress";
+import {
+  BUYER_PROGRESS_BUFFER_MINUTES,
+  buyerProgressDuration,
+  currentUnit,
+  printProgress,
+} from "@/lib/utils/progress";
 
 const START = "2026-12-18T01:00:00.000Z";
 const minutesLater = (minutes: number) =>
@@ -16,6 +21,20 @@ describe("printProgress", () => {
 
   it("tidak minus kalau waktunya belum mulai", () => {
     expect(printProgress(START, 200, minutesLater(-10))).toBe(0);
+  });
+});
+
+describe("buyerProgressDuration", () => {
+  it("mengembalikan null bila penjual belum mengisi durasi", () => {
+    expect(buyerProgressDuration(null)).toBeNull();
+    expect(buyerProgressDuration(undefined)).toBeNull();
+    expect(buyerProgressDuration(0)).toBeNull();
+  });
+
+  it("menambah 60 menit (1 jam) di atas durasi penjual", () => {
+    expect(BUYER_PROGRESS_BUFFER_MINUTES).toBe(60);
+    expect(buyerProgressDuration(120)).toBe(180);
+    expect(printProgress(START, buyerProgressDuration(120)!, minutesLater(90))).toBe(50);
   });
 });
 

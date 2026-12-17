@@ -12,6 +12,16 @@ export type PricingSettings = {
   default_margin_percent: number;
   /** Cadangan berat dan waktu untuk harga maksimal. */
   price_reserve_percent: number;
+  post_processing_basic_sanding_idr: number;
+  post_processing_painting_idr: number;
+  post_processing_assembly_idr: number;
+};
+
+export const POST_PROCESSING_LABOR_IDR: Record<PostProcessingType, number> = {
+  NONE: 0,
+  BASIC_SANDING: 5000,
+  PAINTING: 15000,
+  ASSEMBLY: 10000,
 };
 
 export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
@@ -21,13 +31,9 @@ export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
   price_rounding_idr: 500,
   default_margin_percent: 40,
   price_reserve_percent: 15,
-};
-
-export const POST_PROCESSING_LABOR_IDR: Record<PostProcessingType, number> = {
-  NONE: 0,
-  BASIC_SANDING: 5000,
-  PAINTING: 15000,
-  ASSEMBLY: 10000,
+  post_processing_basic_sanding_idr: POST_PROCESSING_LABOR_IDR.BASIC_SANDING,
+  post_processing_painting_idr: POST_PROCESSING_LABOR_IDR.PAINTING,
+  post_processing_assembly_idr: POST_PROCESSING_LABOR_IDR.ASSEMBLY,
 };
 
 export const DEFAULT_PRINTER_KW = 0.15;
