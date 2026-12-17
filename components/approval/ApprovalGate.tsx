@@ -1,32 +1,29 @@
 "use client";
 
 import { useState } from "react";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Loader2,
-  Pencil,
-  ShieldAlert,
-  XCircle,
-} from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/agent-trace/StatusBadge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  FormError,
+  Panel,
+  PanelTitle,
+  pillOutline,
+  pillPrimary,
+} from "@/components/shared/ui";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { postJson } from "@/lib/client/post-json";
+import { cn } from "@/lib/utils";
+import { downPaymentOf } from "@/lib/payments/balance";
 import { formatIdr } from "@/lib/utils/money";
-import { formatWibDateTime } from "@/lib/utils/time";
 import { QuotationEditor, type PrinterOption } from "./QuotationEditor";
 
 export type QuotationItem = {
@@ -45,12 +42,40 @@ export type QuotationItem = {
   proposed_end: string | null;
   hpp_idr: number;
   rounded_price_idr: number;
+  max_filament_grams: number;
+  max_print_minutes: number;
+  price_ceiling_idr: number;
+  max_price_idr: number;
+  final_price_idr: number | null;
   margin_percent: number;
   reasoning_summary: string;
   reject_reason: string | null;
   approved_by: string | null;
   approved_at: string | null;
 };
+
+const DECISIONS = {
+  approve: {
+    title: "Setujui dan kirim tagihan",
+    description:
+      "Pembeli langsung melihat harga maksimal ini dan bisa membayar. Mesin dan stok baru dipesan setelah pembayaran masuk.",
+    label: "Catatan (boleh kosong)",
+    field: "note",
+    submit: "Setujui dan kirim tagihan",
+    done: "Disetujui. Tagihan sudah terkirim ke pembeli.",
+  },
+  reject: {
+    title: "Tolak penawaran",
+    description:
+      "Pesanan kembali ke status Perlu diubah dan agen bisa dijalankan lagi. Tidak ada mesin atau stok yang terpakai.",
+    label: "Alasan penolakan",
+    field: "reason",
+    submit: "Tolak penawaran",
+    done: "Penawaran ditolak.",
+  },
+} as const;
+
+type Decision = keyof typeof DECISIONS;
 
 export function ApprovalGate({
   quotation,
@@ -61,364 +86,160 @@ export function ApprovalGate({
   activePrinters: PrinterOption[];
   onActionComplete: () => void;
 }) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [approveOpen, setApproveOpen] = useState(false);
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [ownerName, setOwnerName] = useState("Rina");
-  const [approveNote, setApproveNote] = useState("");
-  const [rejectReason, setRejectReason] = useState("");
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const isPending = quotation.status === "PENDING_APPROVAL";
+  const pending = quotation.status === "PENDING_APPROVAL";
+  const dialog = decision && DECISIONS[decision];
 
-  async function handleApprove() {
-    if (!ownerName.trim()) {
-      setActionError("Nama pemilik (demo) wajib diisi.");
-      return;
-    }
-
-    setActionError(null);
-    setIsSubmitting(true);
-    try {
-      const res = await fetch(`/api/quotations/${quotation.id}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          approved_by: ownerName.trim(),
-          note: approveNote.trim() || undefined,
-        }),
-      });
-
-      const data = (await res.json()) as {
-        error?: { code?: string; message?: string };
-      };
-
-      if (!res.ok) {
-        const msg =
-          data.error?.code === "SLOT_CONFLICT"
-            ? `Konflik Jadwal (409 SLOT_CONFLICT): ${data.error.message}`
-            : data.error?.code === "INSUFFICIENT_STOCK"
-              ? `Stok Tidak Cukup (409 INSUFFICIENT_STOCK): ${data.error.message}`
-              : (data.error?.message ?? "Gagal menyetujui quotation.");
-        setActionError(msg);
-        setApproveOpen(false);
-        toast.error(msg);
-        return;
-      }
-
-      setApproveOpen(false);
-      toast.success(
-        `Quotation ${quotation.quotation_code} disetujui! Slot mesin terkunci dan stok terreservasi.`
-      );
-      onActionComplete();
-    } catch {
-      setActionError("Kesalahan jaringan saat menyetujui quotation.");
-    } finally {
-      setIsSubmitting(false);
-    }
+  function choose(next: Decision | null) {
+    setError(null);
+    setDecision(next);
   }
 
-  async function handleReject() {
-    if (rejectReason.trim().length < 3) {
-      setActionError("Alasan penolakan minimal 3 karakter.");
-      return;
-    }
-
-    setActionError(null);
-    setIsSubmitting(true);
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!decision || !dialog) return;
+    const text = String(
+      new FormData(event.currentTarget).get("text") ?? ""
+    ).trim();
+    setError(null);
+    setBusy(true);
     try {
-      const res = await fetch(`/api/quotations/${quotation.id}/reject`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rejected_by: ownerName.trim() || "Rina",
-          reason: rejectReason.trim(),
-        }),
+      await postJson(`/api/quotations/${quotation.id}/${decision}`, {
+        [dialog.field]: text || undefined,
       });
-
-      const data = (await res.json()) as {
-        error?: { message?: string };
-      };
-
-      if (!res.ok) {
-        const msg = data.error?.message ?? "Gagal menolak quotation.";
-        setActionError(msg);
-        toast.error(msg);
-        return;
-      }
-
-      setRejectOpen(false);
-      toast.info(
-        `Quotation ${quotation.quotation_code} ditolak. Pesanan dikembalikan untuk revisi.`
-      );
+      toast.success(dialog.done);
+      setDecision(null);
       onActionComplete();
-    } catch {
-      setActionError("Kesalahan jaringan saat menolak quotation.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Gagal menyimpan.");
     } finally {
-      setIsSubmitting(false);
+      setBusy(false);
     }
   }
 
   return (
-    <Card className="animate-in fade-in slide-in-from-bottom-2 border-violet-200 bg-white shadow-sm duration-300">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-        <div className="flex items-center gap-2">
-          <ShieldAlert className="h-5 w-5 text-violet-600" />
-          <div>
-            <CardTitle className="text-base">
-              Approval Gate — {quotation.quotation_code}
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Agen berhenti di titik kritis ini. Keputusan akhir sepenuhnya di tangan Anda.
+    <Panel>
+      <PanelTitle aside={<StatusBadge status={quotation.status} />}>
+        Keputusanmu
+      </PanelTitle>
+      <p className="text-sm text-neutral-600">{quotation.reasoning_summary}</p>
+
+      {quotation.reject_reason && (
+        <p className="mt-4 rounded-xl bg-red-100 p-3 text-sm text-red-700">
+          Ditolak karena: {quotation.reject_reason}
+        </p>
+      )}
+
+      {pending && (
+        <>
+          <div className="mt-5 flex items-baseline justify-between gap-4 border-t pt-5">
+            <p className="text-sm text-neutral-600">Tagihan maksimal</p>
+            <p className="text-xl font-semibold">
+              {formatIdr(quotation.max_price_idr)}
             </p>
           </div>
-        </div>
-        <StatusBadge status={quotation.status} />
-      </CardHeader>
-
-      <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-3">
-          <div>
-            <div className="text-xs text-muted-foreground">Material &amp; Warna</div>
-            <div className="font-medium">
-              {quotation.material_code} • {quotation.color_name}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">Jumlah</div>
-            <div className="font-medium">{quotation.quantity} pcs</div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">Kebutuhan Filamen</div>
-            <div className="font-medium">{quotation.filament_grams_total} g</div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">Durasi Cetak</div>
-            <div className="font-medium">{quotation.print_minutes_total} menit</div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">HPP Produksi</div>
-            <div className="font-medium">{formatIdr(quotation.hpp_idr)}</div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">
-              Harga Jual ({quotation.margin_percent}%)
-            </div>
-            <div className="text-base font-bold text-slate-900">
-              {formatIdr(quotation.rounded_price_idr)}
-            </div>
-          </div>
-        </div>
-
-        <div className="grid gap-3 text-sm sm:grid-cols-2">
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">Mesin Diusulkan</div>
-            <div className="mt-0.5 font-medium">
-              {quotation.printer?.name ?? "Belum ada mesin tersedia"}
-            </div>
-          </div>
-          <div className="rounded-lg border p-3">
-            <div className="text-xs text-muted-foreground">Jadwal Cetak (WIB)</div>
-            <div className="mt-0.5 text-xs font-medium">
-              {quotation.proposed_start
-                ? `${formatWibDateTime(quotation.proposed_start)} s.d. ${formatWibDateTime(quotation.proposed_end)}`
-                : "Belum dijadwalkan"}
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-violet-100 bg-violet-50/50 p-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-violet-800">
-            Ringkasan Alasan Agen
-          </div>
-          <p className="mt-1 text-sm leading-relaxed text-slate-800">
-            {quotation.reasoning_summary}
+          <p className="mt-1 mb-5 text-xs text-ink-soft">
+            Pembeli memilih DP {formatIdr(downPaymentOf(quotation.max_price_idr))}{" "}
+            atau bayar lunas
           </p>
-        </div>
 
-        {quotation.reject_reason && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-            <strong>Alasan Penolakan:</strong> {quotation.reject_reason}
-          </div>
-        )}
-
-        {actionError && (
-          <div
-            className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700"
-            role="alert"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{actionError}</span>
-          </div>
-        )}
-
-        {isPending && isEditing && (
-          <QuotationEditor
-            quotationId={quotation.id}
-            currentPriceIdr={quotation.rounded_price_idr}
-            currentPrinterId={quotation.printer?.id ?? null}
-            currentProposedStart={quotation.proposed_start}
-            activePrinters={activePrinters}
-            onSaved={() => {
-              setIsEditing(false);
-              onActionComplete();
-            }}
-            onCancel={() => setIsEditing(false)}
-          />
-        )}
-
-        {isPending && (
-          <>
-            <Separator />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Button
+          {editing ? (
+            <QuotationEditor
+              quotationId={quotation.id}
+              currentPriceIdr={quotation.max_price_idr}
+              priceCeilingIdr={quotation.price_ceiling_idr}
+              currentPrinterId={quotation.printer?.id ?? null}
+              currentProposedStart={quotation.proposed_start}
+              activePrinters={activePrinters}
+              onSaved={() => {
+                setEditing(false);
+                onActionComplete();
+              }}
+              onCancel={() => setEditing(false)}
+            />
+          ) : (
+            <div className="space-y-2">
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setIsEditing((prev) => !prev)}
-                className="gap-1.5"
+                onClick={() => choose("approve")}
+                className={cn(pillPrimary, "w-full")}
               >
-                <Pencil className="h-3.5 w-3.5" />
-                <span>{isEditing ? "Tutup Editor" : "Edit Harga / Slot"}</span>
-              </Button>
-
-              <div className="flex items-center gap-2">
-                <Button
+                Setujui dan kirim tagihan
+              </button>
+              <div className="flex gap-2">
+                <button
                   type="button"
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => {
-                    setActionError(null);
-                    setRejectOpen(true);
-                  }}
-                  className="gap-1.5"
+                  onClick={() => setEditing(true)}
+                  className={cn(pillOutline, "flex-1")}
                 >
-                  <XCircle className="h-4 w-4" />
-                  <span>Reject</span>
-                </Button>
-                <Button
+                  Ubah estimasi
+                </button>
+                <button
                   type="button"
-                  size="sm"
-                  onClick={() => {
-                    setActionError(null);
-                    setApproveOpen(true);
-                  }}
-                  className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+                  onClick={() => choose("reject")}
+                  className="min-h-11 rounded-full px-6 text-sm font-medium text-red-700 transition-colors hover:bg-red-50"
                 >
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>Approve</span>
-                </Button>
+                  Tolak
+                </button>
               </div>
             </div>
-          </>
-        )}
-      </CardContent>
+          )}
+        </>
+      )}
 
-      <Dialog open={approveOpen} onOpenChange={setApproveOpen}>
+      <Dialog
+        open={dialog !== null}
+        onOpenChange={(open) => !open && choose(null)}
+      >
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Konfirmasi Persetujuan Quotation</DialogTitle>
-            <DialogDescription>
-              Menyetujui akan mengunci jadwal mesin secara permanen, mereservasi stok filamen, dan menyiapkan quotation final.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="approve-owner">Nama pemilik (demo)</Label>
-              <Input
-                id="approve-owner"
-                value={ownerName}
-                onChange={(e) => setOwnerName(e.target.value)}
-                placeholder="Contoh: Rina"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="approve-note">Catatan Persetujuan (Opsional)</Label>
-              <Textarea
-                id="approve-note"
-                rows={2}
-                value={approveNote}
-                onChange={(e) => setApproveNote(e.target.value)}
-                placeholder="Contoh: Harga disetujui, lanjutkan produksi."
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setApproveOpen(false)}
-              disabled={isSubmitting}
-            >
-              Batal
-            </Button>
-            <Button
-              type="button"
-              onClick={handleApprove}
-              disabled={isSubmitting}
-              className="bg-emerald-600 text-white hover:bg-emerald-700"
-            >
-              {isSubmitting && (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-              )}
-              Ya, Setujui &amp; Kunci Jadwal
-            </Button>
-          </DialogFooter>
+          {dialog && (
+            <form onSubmit={submit} className="space-y-4">
+              <DialogHeader>
+                <DialogTitle>{dialog.title}</DialogTitle>
+                <DialogDescription>{dialog.description}</DialogDescription>
+              </DialogHeader>
+              <div className="space-y-1.5">
+                <Label htmlFor="decision-text">{dialog.label}</Label>
+                <Textarea
+                  id="decision-text"
+                  name="text"
+                  rows={3}
+                  required={decision === "reject"}
+                  minLength={decision === "reject" ? 3 : undefined}
+                />
+              </div>
+              <FormError message={error} />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => choose(null)}
+                  className={pillOutline}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={cn(
+                    pillPrimary,
+                    decision === "reject" && "bg-red-700 hover:bg-red-800"
+                  )}
+                >
+                  {busy && (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  )}
+                  {dialog.submit}
+                </button>
+              </div>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
-
-      <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Tolak Draf Quotation</DialogTitle>
-            <DialogDescription>
-              Pesanan akan dikembalikan ke status Perlu Revisi tanpa mengunci jadwal mesin atau mengurangi stok.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="reject-owner">Nama pemilik (demo)</Label>
-              <Input
-                id="reject-owner"
-                value={ownerName}
-                onChange={(e) => setOwnerName(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="reject-reason">Alasan Penolakan (Wajib)</Label>
-              <Textarea
-                id="reject-reason"
-                rows={3}
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="Contoh: Harga terlalu rendah untuk pesanan mendesak."
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setRejectOpen(false)}
-              disabled={isSubmitting}
-            >
-              Batal
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleReject}
-              disabled={isSubmitting}
-            >
-              {isSubmitting && (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-              )}
-              Tolak Quotation
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </Card>
+    </Panel>
   );
 }

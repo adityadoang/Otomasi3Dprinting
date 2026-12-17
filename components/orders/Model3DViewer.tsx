@@ -1,13 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Box, Grid, Loader2, RotateCcw, RotateCw } from "lucide-react";
+import {
+  Grid3x3,
+  Loader2,
+  Maximize,
+  RotateCw,
+  type LucideIcon,
+} from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export type ViewerModelFormat = "glb" | "stl" | "obj";
@@ -29,6 +34,17 @@ function setObjectWireframe(root: THREE.Object3D, wireframe: boolean) {
   });
 }
 
+function setObjectColor(root: THREE.Object3D, color: string) {
+  root.traverse((child) => {
+    if (
+      child instanceof THREE.Mesh &&
+      child.material instanceof THREE.MeshStandardMaterial
+    ) {
+      child.material.color.set(color);
+    }
+  });
+}
+
 function disposeObject3D(root: THREE.Object3D) {
   root.traverse((child) => {
     if (child instanceof THREE.Mesh) {
@@ -45,16 +61,48 @@ function disposeObject3D(root: THREE.Object3D) {
   });
 }
 
+function ViewerButton({
+  label,
+  icon: Icon,
+  pressed,
+  onClick,
+}: {
+  label: string;
+  icon: LucideIcon;
+  pressed?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "flex h-9 w-9 items-center justify-center rounded-full border transition-colors",
+        pressed
+          ? "border-ink bg-ink text-white"
+          : "bg-white text-neutral-700 hover:bg-neutral-100"
+      )}
+    >
+      <Icon className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+    </button>
+  );
+}
+
 export function Model3DViewer({
   url,
   format,
   heightClassName = "h-72",
-  autoRotateDefault = true,
+  autoRotateDefault = false,
+  color = "#8a8a90",
 }: {
   url: string;
   format: ViewerModelFormat;
   heightClassName?: string;
   autoRotateDefault?: boolean;
+  color?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -69,6 +117,8 @@ export function Model3DViewer({
   const [wireframe, setWireframe] = useState(false);
   const wireframeRef = useRef(wireframe);
   wireframeRef.current = wireframe;
+  const colorRef = useRef(color);
+  colorRef.current = color;
 
   useEffect(() => {
     if (controlsRef.current) {
@@ -83,6 +133,13 @@ export function Model3DViewer({
   }, [wireframe]);
 
   useEffect(() => {
+    // GLB membawa warnanya sendiri.
+    if (format !== "glb" && modelRootRef.current) {
+      setObjectColor(modelRootRef.current, color);
+    }
+  }, [color, format]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
@@ -94,7 +151,7 @@ export function Model3DViewer({
     const height = Math.max(container.clientHeight, 220);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf1f5f9);
+    scene.background = new THREE.Color(0xf3f3f4);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.01, 10000);
     cameraRef.current = camera;
@@ -111,8 +168,6 @@ export function Model3DViewer({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
@@ -125,14 +180,14 @@ export function Model3DViewer({
     controlsRef.current = controls;
 
     // 3-point studio lighting
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.15);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xa8a8ac, 2);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
     keyLight.position.set(4, 7, 5);
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.65);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.6);
     fillLight.position.set(-5, 3, -4);
     scene.add(fillLight);
 
@@ -180,7 +235,7 @@ export function Model3DViewer({
       const sphereRadius = Math.max(size.length() * 0.5, 0.01);
 
       const gridSize = Math.max(maxDim * 2.4, 0.1);
-      gridHelper = new THREE.GridHelper(gridSize, 16, 0x94a3b8, 0xcbd5e1);
+      gridHelper = new THREE.GridHelper(gridSize, 16, 0xc4c4c8, 0xdcdcdf);
       scene.add(gridHelper);
 
       const targetY = size.y * 0.48;
@@ -234,9 +289,9 @@ export function Model3DViewer({
         (geometry) => {
           geometry.computeVertexNormals();
           const material = new THREE.MeshStandardMaterial({
-            color: 0x0284c7,
-            roughness: 0.42,
-            metalness: 0.08,
+            color: colorRef.current,
+            roughness: 0.8,
+            metalness: 0,
           });
           const mesh = new THREE.Mesh(geometry, material);
           // 3D print STL files use Z-up; rotate onto Three.js Y-up build plate
@@ -254,9 +309,9 @@ export function Model3DViewer({
         url,
         (obj) => {
           const fallbackMat = new THREE.MeshStandardMaterial({
-            color: 0x0284c7,
-            roughness: 0.45,
-            metalness: 0.08,
+            color: colorRef.current,
+            roughness: 0.8,
+            metalness: 0,
           });
           obj.traverse((child) => {
             if (child instanceof THREE.Mesh) {
@@ -310,74 +365,49 @@ export function Model3DViewer({
   return (
     <div
       className={cn(
-        "relative w-full overflow-hidden rounded-lg border bg-slate-100 select-none",
+        "relative w-full overflow-hidden rounded-xl bg-neutral-100 select-none",
         heightClassName
       )}
     >
       <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
       {loading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-100/80 text-xs font-medium text-slate-600">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-600" />
-          <span>Memuat model 3D...</span>
+        <div className="absolute inset-0 flex items-center justify-center bg-neutral-100/80 text-xs font-medium text-neutral-600">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin text-neutral-900" />
+          <span>Memuat model 3D</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-100 p-4 text-center text-xs text-red-600">
+        <div className="absolute inset-0 flex items-center justify-center bg-neutral-100 p-4 text-center text-xs text-red-600">
           {errorMsg}
         </div>
       )}
 
       {!loading && !errorMsg && (
         <>
-          <div className="absolute top-2 right-2 flex items-center gap-1">
-            <Button
-              type="button"
-              size="xs"
-              variant={autoRotate ? "default" : "outline"}
+          <div className="absolute top-3 right-3 flex items-center gap-2">
+            <ViewerButton
+              label="Putar otomatis"
+              pressed={autoRotate}
               onClick={() => setAutoRotate((prev) => !prev)}
-              className="h-6 gap-1 bg-white/90 text-[11px] text-slate-800 shadow-xs hover:bg-white data-[active=true]:bg-sky-600"
-              style={
-                autoRotate
-                  ? { backgroundColor: "#0284c7", color: "#ffffff" }
-                  : undefined
-              }
-            >
-              <RotateCw className="h-3 w-3" />
-              <span>Putar</span>
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
+              icon={RotateCw}
+            />
+            <ViewerButton
+              label="Tampilkan rangka"
+              pressed={wireframe}
               onClick={() => setWireframe((prev) => !prev)}
-              className="h-6 gap-1 bg-white/90 text-[11px] text-slate-800 shadow-xs hover:bg-white"
-              style={
-                wireframe
-                  ? { backgroundColor: "#0f172a", color: "#ffffff" }
-                  : undefined
-              }
-            >
-              <Grid className="h-3 w-3" />
-              <span>Mesh</span>
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
+              icon={Grid3x3}
+            />
+            <ViewerButton
+              label="Kembalikan sudut pandang"
               onClick={handleResetCamera}
-              className="h-6 gap-1 bg-white/90 text-[11px] text-slate-800 shadow-xs hover:bg-white"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>Reset</span>
-            </Button>
+              icon={Maximize}
+            />
           </div>
-
-          <div className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-slate-900/75 px-2.5 py-1 text-[10px] font-medium text-white backdrop-blur-xs">
-            <Box className="h-3 w-3 text-sky-300" />
-            <span>Geser untuk putar 360° • Scroll untuk zoom</span>
-          </div>
+          <p className="pointer-events-none absolute bottom-3 left-4 text-xs text-ink-soft">
+            Geser untuk memutar
+          </p>
         </>
       )}
     </div>

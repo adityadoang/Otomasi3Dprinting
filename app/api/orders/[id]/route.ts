@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { requireCustomerId, requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
-import { getOrderDetail } from "@/lib/queries";
+import { getBuyerOrderDetail, getOrderDetail } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await requireUser();
     const { id } = await context.params;
     if (!uuidSchema.safeParse(id).success) {
       return NextResponse.json(
@@ -25,7 +27,10 @@ export async function GET(
       );
     }
 
-    const detail = await getOrderDetail(id);
+    const detail =
+      user.role === "SELLER"
+        ? await getOrderDetail(id)
+        : await getBuyerOrderDetail(id, requireCustomerId(user));
     return NextResponse.json(detail);
   } catch (err: unknown) {
     const { body, status } = toErrorResponse(err);

@@ -26,7 +26,10 @@ enum OrderStatus {
   DRAFT
   PROCESSING
   AWAITING_APPROVAL
+  AWAITING_PAYMENT
   CONFIRMED
+  PRINTING
+  READY
   COMPLETED
   NEEDS_REVISION
   CANCELLED
@@ -62,6 +65,31 @@ enum ScheduleStatus {
   CANCELLED
 }
 
+enum PaymentKind {
+  DOWN_PAYMENT
+  FULL
+  BALANCE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  CANCELLED
+}
+
+enum RefundStatus {
+  AWAITING_BUYER
+  APPROVED
+  SENT
+}
+
+enum UserRole {
+  SELLER
+  BUYER
+}
+
 enum PostProcessing {
   NONE
   BASIC_SANDING
@@ -70,19 +98,19 @@ enum PostProcessing {
 }
 
 model Printer {
-  id                  String          @id @default(uuid()) @db.Uuid
-  name                String          @db.VarChar(100)
-  brand               String          @db.VarChar(50)
-  model               String          @db.VarChar(100)
-  status              PrinterStatus   @default(ACTIVE)
+  id                  String         @id @default(uuid()) @db.Uuid
+  name                String         @db.VarChar(100)
+  brand               String         @db.VarChar(50)
+  model               String         @db.VarChar(100)
+  status              PrinterStatus  @default(ACTIVE)
   supported_materials MaterialCode[]
-  power_watt          Int             @default(150)
-  build_volume_mm     String          @db.VarChar(50)
-  created_at          DateTime        @default(now())
-  updated_at          DateTime        @updatedAt
+  power_watt          Int            @default(150)
+  build_volume_mm     String         @db.VarChar(50)
+  created_at          DateTime       @default(now())
+  updated_at          DateTime       @updatedAt
 
-  schedules           MachineSchedule[]
-  quotations          Quotation[]
+  schedules  MachineSchedule[]
+  quotations Quotation[]
 
   @@map("printers")
 }
@@ -101,6 +129,8 @@ model Filament {
   time_factor_min_per_gram Decimal      @db.Decimal(6, 3)
   setup_overhead_min       Int          @default(10)
   updated_at               DateTime     @updatedAt
+
+  schedules MachineSchedule[]
 
   @@unique([material_code, color_name, brand])
   @@map("filaments")
@@ -122,9 +152,24 @@ model Customer {
   is_synthetic Boolean  @default(true)
   created_at   DateTime @default(now())
 
-  orders       Order[]
+  orders Order[]
+  user   User?
 
   @@map("customers")
+}
+
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String   @db.VarChar(100)
+  email         String   @unique @db.VarChar(150)
+  password_hash String   @db.VarChar(255)
+  role          UserRole @default(BUYER)
+  customer_id   String?  @unique @db.Uuid
+  created_at    DateTime @default(now())
+
+  customer Customer? @relation(fields: [customer_id], references: [id])
+
+  @@map("users")
 }
 
 model ModelFile {
@@ -136,7 +181,7 @@ model ModelFile {
   geometry_metadata Json?
   uploaded_at       DateTime @default(now())
 
-  orders            Order[]
+  orders Order[]
 
   @@map("model_files")
 }
@@ -153,14 +198,17 @@ model Order {
   deadline        DateTime
   notes           String?        @db.Text
   status          OrderStatus    @default(DRAFT)
+  completed_at    DateTime?
   created_at      DateTime       @default(now())
   updated_at      DateTime       @updatedAt
 
-  customer        Customer       @relation(fields: [customer_id], references: [id])
-  model_file      ModelFile?     @relation(fields: [model_file_id], references: [id])
-  quotations      Quotation[]
-  agent_runs      AgentRun[]
-  schedules       MachineSchedule[]
+  customer   Customer          @relation(fields: [customer_id], references: [id])
+  model_file ModelFile?        @relation(fields: [model_file_id], references: [id])
+  quotations Quotation[]
+  agent_runs AgentRun[]
+  schedules  MachineSchedule[]
+  payments   Payment[]
+  refund     Refund?
 
   @@index([status])
   @@map("orders")
@@ -177,9 +225,9 @@ model AgentRun {
   model_name       String         @db.VarChar(50)
   total_tokens     Int?
 
-  order            Order          @relation(fields: [order_id], references: [id])
-  logs             AgentExecutionLog[]
-  quotation        Quotation?
+  order     Order               @relation(fields: [order_id], references: [id])
+  logs      AgentExecutionLog[]
+  quotation Quotation?
 
   @@index([order_id])
   @@map("agent_runs")
@@ -202,6 +250,15 @@ model Quotation {
   hpp_idr              Int
   rounded_price_idr    Int
   margin_percent       Decimal         @db.Decimal(5, 2)
+  max_filament_grams   Decimal         @db.Decimal(10, 2)
+  max_print_minutes    Int
+  /// Batas atas hitungan server. max_price_idr tidak pernah melebihinya.
+  price_ceiling_idr    Int
+  /// Harga maksimal yang ditagihkan ke pembeli.
+  max_price_idr        Int
+  final_filament_grams Decimal?        @db.Decimal(10, 2)
+  final_print_minutes  Int?
+  final_price_idr      Int?
   reasoning_summary    String          @db.Text
   reject_reason        String?         @db.VarChar(500)
   approved_by          String?         @db.VarChar(100)
@@ -209,31 +266,73 @@ model Quotation {
   created_at           DateTime        @default(now())
   updated_at           DateTime        @updatedAt
 
-  order                Order           @relation(fields: [order_id], references: [id])
-  agent_run            AgentRun        @relation(fields: [agent_run_id], references: [id])
-  printer              Printer?        @relation(fields: [printer_id], references: [id])
-  schedule             MachineSchedule?
+  order     Order            @relation(fields: [order_id], references: [id])
+  agent_run AgentRun         @relation(fields: [agent_run_id], references: [id])
+  printer   Printer?         @relation(fields: [printer_id], references: [id])
+  schedule  MachineSchedule?
 
   @@index([status])
   @@map("quotations")
 }
 
 model MachineSchedule {
-  id           String         @id @default(uuid()) @db.Uuid
-  printer_id   String         @db.Uuid
-  order_id     String         @db.Uuid
-  quotation_id String         @unique @db.Uuid
-  starts_at    DateTime
-  ends_at      DateTime
-  status       ScheduleStatus @default(RESERVED)
-  created_at   DateTime       @default(now())
+  id             String         @id @default(uuid()) @db.Uuid
+  printer_id     String         @db.Uuid
+  order_id       String         @db.Uuid
+  quotation_id   String         @unique @db.Uuid
+  starts_at      DateTime
+  ends_at        DateTime
+  status         ScheduleStatus @default(RESERVED)
+  filament_id    String?        @db.Uuid
+  reserved_grams Decimal        @default(0) @db.Decimal(10, 2)
+  actual_start   DateTime?
+  actual_end     DateTime?
+  created_at     DateTime       @default(now())
 
-  printer      Printer        @relation(fields: [printer_id], references: [id])
-  order        Order          @relation(fields: [order_id], references: [id])
-  quotation    Quotation      @relation(fields: [quotation_id], references: [id])
+  printer   Printer   @relation(fields: [printer_id], references: [id])
+  order     Order     @relation(fields: [order_id], references: [id])
+  quotation Quotation @relation(fields: [quotation_id], references: [id])
+  filament  Filament? @relation(fields: [filament_id], references: [id])
 
   @@index([printer_id, starts_at])
   @@map("machine_schedules")
+}
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  order_id          String        @db.Uuid
+  kind              PaymentKind
+  status            PaymentStatus @default(PENDING)
+  amount_idr        Int
+  provider          String        @db.VarChar(20)
+  provider_order_id String        @unique @db.VarChar(50)
+  redirect_url      String?       @db.VarChar(500)
+  method            String?       @db.VarChar(50)
+  expires_at        DateTime
+  paid_at           DateTime?
+  created_at        DateTime      @default(now())
+
+  order Order @relation(fields: [order_id], references: [id])
+
+  @@index([order_id])
+  @@map("payments")
+}
+
+model Refund {
+  id          String       @id @default(uuid()) @db.Uuid
+  order_id    String       @unique @db.Uuid
+  amount_idr  Int
+  status      RefundStatus @default(AWAITING_BUYER)
+  bank_name   String?      @db.VarChar(50)
+  account_no  String?      @db.VarChar(50)
+  holder_name String?      @db.VarChar(100)
+  approved_at DateTime?
+  sent_at     DateTime?
+  created_at  DateTime     @default(now())
+
+  order Order @relation(fields: [order_id], references: [id])
+
+  @@map("refunds")
 }
 
 model AgentExecutionLog {
@@ -248,7 +347,7 @@ model AgentExecutionLog {
   duration_ms Int?
   created_at  DateTime    @default(now())
 
-  run         AgentRun    @relation(fields: [run_id], references: [id])
+  run AgentRun @relation(fields: [run_id], references: [id])
 
   @@unique([run_id, step_index])
   @@map("agent_execution_logs")

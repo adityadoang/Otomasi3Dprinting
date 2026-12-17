@@ -1,18 +1,18 @@
-import crypto from "node:crypto";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
+import { requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
-import { checkAgentRunRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import {
   compileAndSaveScultaModel,
   generateModelFromReference,
 } from "@/lib/sculta/generate-model";
 import { generateModelWithHfImageTo3d } from "@/lib/sculta/hf-image-to-3d";
+import { newStoredName, saveFile } from "@/lib/storage";
 
 export const runtime = "nodejs";
-export const maxDuration = 180;
+export const maxDuration = 300;
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME = new Map<string, string>([
@@ -38,9 +38,8 @@ function resolveImageExt(file: File): string | null {
 
 export async function POST(request: NextRequest) {
   try {
-    const forwardedFor = request.headers.get("x-forwarded-for");
-    const ip = forwardedFor?.split(",")[0]?.trim() || "local";
-    const rateCheck = checkAgentRunRateLimit(ip);
+    const user = await requireUser();
+    const rateCheck = checkRateLimit(`model:${user.id}`);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -81,7 +80,12 @@ export async function POST(request: NextRequest) {
         : 80;
 
     let llmOverride: LlmOverride | undefined;
-    if (typeof llmConfigEntry === "string" && llmConfigEntry.trim().length > 0) {
+    // Base URL pada llm_config diakses server, jadi hanya penjual yang boleh mengisinya.
+    if (
+      user.role === "SELLER" &&
+      typeof llmConfigEntry === "string" &&
+      llmConfigEntry.trim().length > 0
+    ) {
       let parsedJson: unknown;
       try {
         parsedJson = JSON.parse(llmConfigEntry);
@@ -153,11 +157,10 @@ export async function POST(request: NextRequest) {
               ? "image/webp"
               : "image/jpeg";
 
-      const refFilename = `${crypto.randomUUID()}-ref${ext}`;
-      const uploadsDir = path.resolve(process.cwd(), "public", "uploads");
-      await fs.mkdir(uploadsDir, { recursive: true });
-      await fs.writeFile(path.join(uploadsDir, refFilename), imageBuffer);
-      referenceImageUrl = `/uploads/${refFilename}`;
+      referenceImageUrl = await saveFile(
+        newStoredName(ext, "-ref"),
+        imageBuffer
+      );
     }
 
     if (scultaPipe.length > 0) {

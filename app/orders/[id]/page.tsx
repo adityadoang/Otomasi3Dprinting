@@ -1,7 +1,10 @@
 import { notFound } from "next/navigation";
 import { OrderDetailWorkspace } from "@/components/orders/OrderDetailWorkspace";
+import { BuyerOrderView } from "@/components/orders/BuyerOrderView";
+import { requireCustomerId, requirePageUser } from "@/lib/auth/current-user";
 import { AppError } from "@/lib/errors";
-import { getOrderDetail } from "@/lib/queries";
+import { isMidtransConfigured } from "@/lib/payments/midtrans";
+import { getBuyerOrderDetail, getOrderDetail } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +18,18 @@ export default async function OrderDetailPage({
   const { id } = await params;
   const { runId } = await searchParams;
 
+  const user = await requirePageUser(`/orders/${id}`);
+
   try {
+    if (user.role !== "SELLER") {
+      const buyerOrder = await getBuyerOrderDetail(id, requireCustomerId(user));
+      return (
+        <BuyerOrderView
+          order={buyerOrder}
+          simulatedPayment={!isMidtransConfigured()}
+        />
+      );
+    }
     const order = await getOrderDetail(id);
     return <OrderDetailWorkspace initialOrder={order} initialRunId={runId} />;
   } catch (err: unknown) {

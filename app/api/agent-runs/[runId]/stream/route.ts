@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { ERROR_CODES } from "@/lib/errors";
+import { requireSeller } from "@/lib/auth/current-user";
+import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { getAgentRunDetail } from "@/lib/queries";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 120;
 
 const uuidSchema = z.string().uuid();
 const POLL_INTERVAL_MS = 500;
@@ -18,6 +20,13 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ runId: string }> }
 ) {
+  try {
+    await requireSeller();
+  } catch (err: unknown) {
+    const { body, status } = toErrorResponse(err);
+    return NextResponse.json(body, { status });
+  }
+
   const { runId } = await context.params;
   if (!uuidSchema.safeParse(runId).success) {
     return NextResponse.json(

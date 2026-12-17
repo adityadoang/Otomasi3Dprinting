@@ -44,5 +44,10 @@ export async function loadPricingSettings(): Promise<PricingSettings> {
       "default_margin_percent",
       DEFAULT_PRICING_SETTINGS.default_margin_percent
     ),
+    price_reserve_percent: parseNumberSetting(
+      map,
+      "price_reserve_percent",
+      DEFAULT_PRICING_SETTINGS.price_reserve_percent
+    ),
   };
 }

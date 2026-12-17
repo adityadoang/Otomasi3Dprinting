@@ -3,28 +3,39 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ArrowRight,
-  Bot,
-  CheckCircle2,
-  Loader2,
-  Play,
-  RotateCcw,
-  ShieldCheck,
-} from "lucide-react";
+import { Loader2, Play, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getActiveLlmOverride } from "@/lib/client/llm-storage";
+import {
+  FormError,
+  PageHeader,
+  Panel,
+  pillOutline,
+  pillPrimary,
+} from "@/components/shared/ui";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { getActiveLlmOverride } from "@/lib/client/llm-storage";
 import { cn } from "@/lib/utils";
+
+const POINTS = [
+  {
+    title: "Angka dari database",
+    text: "Enam tool membaca geometri file, stok, jadwal, dan tarif dari database. Hitungannya dikerjakan server, bukan ditebak model AI.",
+  },
+  {
+    title: "Keputusan tetap di tanganmu",
+    text: "Agen tidak bisa memesan mesin, mengurangi stok, atau mengirim tagihan. Semuanya menunggu persetujuan penjual.",
+  },
+  {
+    title: "Jadwal tidak bisa bentrok",
+    text: "PostgreSQL menolak dua cetakan di mesin dan jam yang sama, walau pembayarannya masuk bersamaan.",
+  },
+];
 
 export function DemoConsole({
   demoOrderId,
@@ -61,15 +72,15 @@ export function DemoConsole({
 
       if (!res.ok || !data.order_id || !data.run_id) {
         throw new Error(
-          data.error?.message ?? "Gagal menjalankan skenario demo."
+          data.error?.message ?? "Gagal menjalankan demo."
         );
       }
 
-      toast.success("Skenario demo dimulai! Membuka jejak eksekusi agen...");
+      toast.success("Demo dimulai.");
       router.push(`/orders/${data.order_id}?runId=${data.run_id}`);
     } catch (err: unknown) {
       const msg =
-        err instanceof Error ? err.message : "Gagal menjalankan skenario demo.";
+        err instanceof Error ? err.message : "Gagal menjalankan demo.";
       setErrorMsg(msg);
       toast.error(msg);
       setIsRunning(false);
@@ -80,22 +91,22 @@ export function DemoConsole({
     setErrorMsg(null);
     setIsResetting(true);
     try {
-      const res = await fetch("/api/demo/reset", { method: "GET" });
+      const res = await fetch("/api/demo/reset", { method: "POST" });
       const data = (await res.json()) as {
         message?: string;
         error?: { message?: string };
       };
 
       if (!res.ok) {
-        throw new Error(data.error?.message ?? "Gagal mereset data demo.");
+        throw new Error(data.error?.message ?? "Gagal mengembalikan data.");
       }
 
       setResetDialogOpen(false);
-      toast.success(data.message ?? "Data demo berhasil direset.");
+      toast.success(data.message ?? "Data contoh sudah kembali.");
       router.refresh();
     } catch (err: unknown) {
       const msg =
-        err instanceof Error ? err.message : "Gagal mereset data demo.";
+        err instanceof Error ? err.message : "Gagal mengembalikan data.";
       setErrorMsg(msg);
       toast.error(msg);
     } finally {
@@ -104,140 +115,105 @@ export function DemoConsole({
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div className="rounded-2xl border bg-gradient-to-br from-slate-900 via-slate-900 to-sky-950 p-6 text-white shadow-sm sm:p-8">
-        <div className="inline-flex items-center gap-2 rounded-full bg-sky-500/20 px-3 py-1 text-xs font-medium text-sky-300">
-          <Bot className="h-3.5 w-3.5" />
-          <span>Public Demo Mode • Tanpa Login</span>
-        </div>
-        <h1 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">
-          Uji Coba PrintFlow Agent dalam 3 Menit
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
-          Lihat bagaimana agen AI otonom memproses pesanan <strong>{demoOrderCode}</strong> (20 pcs gantungan nama PLA Putih) dari file 3D hingga draf quotation, lalu berhenti di checkpoint Human-in-the-Loop menunggu persetujuan Anda.
-        </p>
-
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            size="lg"
-            onClick={handleRunScenario}
-            disabled={isRunning}
-            className="gap-2 bg-sky-500 text-slate-950 hover:bg-sky-400"
-          >
-            {isRunning ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Play className="h-4 w-4" />
-            )}
-            <span>
-              {isRunning ? "Memulai Skenario..." : "Jalankan Skenario Demo"}
-            </span>
-          </Button>
-
-          {demoOrderId && (
-            <Link
-              href={`/orders/${demoOrderId}`}
-              className={cn(
-                buttonVariants({ variant: "outline", size: "lg" }),
-                "gap-2 border-slate-700 bg-slate-800/70 text-white hover:bg-slate-800 hover:text-white"
-              )}
+    <div className="space-y-6">
+      <PageHeader
+        title="Demo"
+        description="Jalankan agen dari awal dan ikuti setiap langkahnya"
+      />
+      <div className="space-y-4">
+        <Panel className="sm:p-8">
+          <p className="text-xs text-ink-soft">{demoOrderCode}</p>
+          <h2 className="mt-1 text-xl font-semibold tracking-tight">
+            20 gantungan nama, PLA Putih
+          </h2>
+          <p className="mt-2 max-w-2xl text-sm text-neutral-600">
+            Agen membaca file 3D, menghitung berat dan waktu, memeriksa stok,
+            mencari mesin kosong, lalu menyusun harga maksimal. Setelah itu agen
+            berhenti dan menunggu keputusanmu.
+          </p>
+          <div className="mt-6 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleRunScenario}
+              disabled={isRunning}
+              className={pillPrimary}
             >
-              <span>Buka Pesanan {demoOrderCode}</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          )}
+              {isRunning ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              ) : (
+                <Play className="h-4 w-4" aria-hidden />
+              )}
+              {isRunning ? "Memulai" : "Jalankan demo"}
+            </button>
+            {demoOrderId && (
+              <Link href={`/orders/${demoOrderId}`} className={pillOutline}>
+                Buka pesanannya
+              </Link>
+            )}
+          </div>
+          <div className="mt-4">
+            <FormError message={errorMsg} />
+          </div>
+        </Panel>
 
-          <Button
+        <div className="grid gap-4 md:grid-cols-3">
+          {POINTS.map((point) => (
+            <Panel key={point.title}>
+              <h2 className="font-semibold">{point.title}</h2>
+              <p className="mt-2 text-sm text-neutral-600">{point.text}</p>
+            </Panel>
+          ))}
+        </div>
+
+        <Panel className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="font-semibold">Kembalikan data contoh</h2>
+            <p className="mt-1 text-sm text-neutral-600">
+              Pesanan, jadwal, jejak agen, dan stok kembali ke keadaan awal
+            </p>
+          </div>
+          <button
             type="button"
-            variant="ghost"
-            size="lg"
             onClick={() => setResetDialogOpen(true)}
             disabled={isRunning || isResetting}
-            className="gap-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+            className={pillOutline}
           >
-            <RotateCcw className="h-4 w-4" />
-            <span>Reset Data Demo</span>
-          </Button>
-        </div>
-
-        {errorMsg && (
-          <div
-            className="mt-4 rounded-lg border border-red-400/50 bg-red-950/60 p-3 text-xs text-red-200"
-            role="alert"
-          >
-            {errorMsg}
-          </div>
-        )}
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="bg-white">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <Bot className="h-4 w-4 text-sky-600" />
-              <span>1. Tool Calling Nyata</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs leading-relaxed text-muted-foreground">
-            Agen memanggil 6 tool terstruktur: parsing geometri STL/OBJ, hitung estimasi filamen, cek stok, cari slot mesin kosong, hitung HPP, dan buat draf quotation.
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <ShieldCheck className="h-4 w-4 text-violet-600" />
-              <span>2. Checkpoint HITL</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs leading-relaxed text-muted-foreground">
-            Agen dilarang keras mengunci mesin atau mengurangi stok sendiri. Proses berhenti di <code>PENDING_APPROVAL</code> hingga manusia menekan Approve atau Reject.
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-              <span>3. Anti-Overbooking DB</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs leading-relaxed text-muted-foreground">
-            Saat disetujui, transaksi PostgreSQL <code>Serializable</code> dan constraint <code>EXCLUDE USING gist</code> menjamin 0 bentrok slot mesin.
-          </CardContent>
-        </Card>
+            <RotateCcw className="h-4 w-4" aria-hidden />
+            Kembalikan data
+          </button>
+        </Panel>
       </div>
 
       <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Reset Data Demo?</DialogTitle>
+            <DialogTitle>Kembalikan data contoh</DialogTitle>
             <DialogDescription>
-              Seluruh pesanan, jadwal mesin, log agen, dan stok filamen akan dikembalikan ke data seed sintetis awal.
+              Semua pesanan, jadwal, jejak agen, dan perubahan stok dihapus lalu
+              diganti data contoh. Ini tidak bisa dibatalkan.
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter>
-            <Button
+          <div className="flex justify-end gap-2">
+            <button
               type="button"
-              variant="outline"
               onClick={() => setResetDialogOpen(false)}
               disabled={isResetting}
+              className={pillOutline}
             >
               Batal
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
-              variant="destructive"
               onClick={handleResetDemo}
               disabled={isResetting}
+              className={cn(pillPrimary, "bg-red-700 hover:bg-red-800")}
             >
               {isResetting && (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
               )}
-              Ya, Reset Sekarang
-            </Button>
-          </DialogFooter>
+              Hapus dan kembalikan
+            </button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

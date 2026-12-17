@@ -1,18 +1,11 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import type { Prisma } from "@prisma/client";
 import { tool } from "ai";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { UnsupportedFormatError } from "@/lib/errors";
-import {
-  computeBoundingBoxMm,
-  computeVolumeCm3,
-  isWatertight,
-} from "@/lib/geometry/mesh-metrics";
-import { parseObj } from "@/lib/geometry/obj-parser";
-import { parseStl } from "@/lib/geometry/stl-parser";
-import type { GeometryMetadata } from "@/lib/geometry/types";
+import { measureModel } from "@/lib/files/upload-file";
+import { readByStoragePath } from "@/lib/storage";
 
 const cachedGeometrySchema = z.object({
   format: z.enum(["stl_ascii", "stl_binary", "obj"]).optional(),
@@ -33,20 +26,10 @@ function buildWarnings(watertight: boolean): string[] {
     : ["Mesh tidak watertight; estimasi volume mungkin memiliki deviasi."];
 }
 
-function resolveSafePublicPath(storagePath: string): string | null {
-  const publicDir = path.resolve(process.cwd(), "public");
-  const relative = storagePath.replace(/^[/\\]+/, "");
-  const fullPath = path.resolve(publicDir, relative);
-  if (!fullPath.startsWith(publicDir + path.sep)) {
-    return null;
-  }
-  return fullPath;
-}
-
 export const parse3dModelMetadata = tool({
   description:
     "Membaca file 3D yang telah diunggah (.stl atau .obj), menghitung volume (cm3), bounding box (mm), jumlah segitiga, dan status watertight.",
-  parameters: z.object({
+  inputSchema: z.object({
     file_id: z
       .string()
       .uuid()
@@ -93,54 +76,35 @@ export const parse3dModelMetadata = tool({
         }
       }
 
-      const fullPath = resolveSafePublicPath(modelFile.storage_path);
-      if (!fullPath) {
+      const fileBuffer = await readByStoragePath(modelFile.storage_path);
+      if (!fileBuffer) {
         return {
           error: {
-            code: "UNSUPPORTED_FORMAT",
-            message: "Lokasi penyimpanan file model tidak valid.",
+            code: "NOT_FOUND",
+            message: "File model tidak ditemukan di penyimpanan.",
           },
         };
       }
 
-      const fileBuffer = await fs.readFile(fullPath);
       const ext = path.extname(modelFile.original_name).toLowerCase();
-
-      const mesh =
-        ext === ".obj" || modelFile.file_format === "obj"
-          ? parseObj(fileBuffer.toString("utf8"))
-          : parseStl(
-              fileBuffer.buffer.slice(
-                fileBuffer.byteOffset,
-                fileBuffer.byteOffset + fileBuffer.byteLength
-              )
-            );
-
-      const volumeCm3 = computeVolumeCm3(mesh);
-      const boundingBoxMm = computeBoundingBoxMm(mesh);
-      const watertight = isWatertight(mesh);
-      const warnings = buildWarnings(watertight);
-
-      const metadata: GeometryMetadata = {
-        format: mesh.format,
-        triangle_count: mesh.triangleCount,
-        bounding_box_mm: boundingBoxMm,
-        volume_cm3: volumeCm3,
-        is_watertight: watertight,
-        warnings,
-      };
+      const metadata = measureModel(
+        fileBuffer,
+        ext === ".obj" || modelFile.file_format === "obj" ? ".obj" : ".stl"
+      );
 
       await db.modelFile.update({
         where: { id: modelFile.id },
         data: {
-          file_format: mesh.format,
+          file_format: metadata.format,
           geometry_metadata: metadata as unknown as Prisma.InputJsonValue,
         },
       });
 
+      // Siluet hanya untuk gambar di layar; undefined tidak ikut ke LLM.
       return {
         file_id: modelFile.id,
         ...metadata,
+        silhouette: undefined,
       };
     } catch (err: unknown) {
       if (err instanceof UnsupportedFormatError) {

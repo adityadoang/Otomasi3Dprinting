@@ -1,29 +1,23 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { DemoConsole } from "@/components/demo/DemoConsole";
+import { requireSellerPage } from "@/lib/auth/require-seller-page";
 import { isDemoModeEnabled } from "@/lib/env";
 import { getDemoOrderOverview } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Demo" };
 
 export default async function DemoPage() {
   if (!isDemoModeEnabled()) {
     notFound();
   }
-
-  let demoOrderId: string | null = null;
-  let demoOrderCode = "ORD-2026-0002";
-
-  try {
-    const order = await getDemoOrderOverview();
-    if (order) {
-      demoOrderId = order.id;
-      demoOrderCode = order.order_code;
-    }
-  } catch {
-    // Allow page to render even if DB isn't seeded yet
-  }
-
+  await requireSellerPage("/demo");
+  const order = await getDemoOrderOverview();
   return (
-    <DemoConsole demoOrderId={demoOrderId} demoOrderCode={demoOrderCode} />
+    <DemoConsole
+      demoOrderId={order?.id ?? null}
+      demoOrderCode={order?.order_code ?? "ORD-2026-0002"}
+    />
   );
 }

@@ -1,9 +1,22 @@
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
-import { previewModelName } from "./config";
+import { previewModelName, resolveModel, STALE_RUN_MS } from "./config";
 import type { LlmOverride } from "./llm-override";
-import { runAgent } from "./orchestrator";
 
+/** Pesanan PROCESSING boleh diulang bila tidak ada run yang masih hidup. */
+export function isRunAbandoned(
+  latestRun: { status: string; started_at: Date } | undefined,
+  now = Date.now()
+): boolean {
+  return (
+    !latestRun ||
+    latestRun.status === "FAILED" ||
+    (latestRun.status === "RUNNING" &&
+      now - latestRun.started_at.getTime() > STALE_RUN_MS)
+  );
+}
+
+/** Menyiapkan run baru. Pemanggil wajib menjalankan runAgent lewat after(). */
 export async function startOrderAgentRun(
   orderId: string,
   llmOverride?: LlmOverride
@@ -30,7 +43,7 @@ export async function startOrderAgentRun(
   const canStart =
     order.status === "DRAFT" ||
     order.status === "NEEDS_REVISION" ||
-    (order.status === "PROCESSING" && latestRun?.status === "FAILED");
+    (order.status === "PROCESSING" && isRunAbandoned(latestRun));
 
   if (!canStart) {
     throw new AppError(
@@ -43,6 +56,15 @@ export async function startOrderAgentRun(
   const modelName = previewModelName(llmOverride);
 
   const agentRun = await db.$transaction(async (tx) => {
+    await tx.agentRun.updateMany({
+      where: { order_id: order.id, status: "RUNNING" },
+      data: {
+        status: "FAILED",
+        failure_reason: "Run terputus sebelum selesai.",
+        finished_at: new Date(),
+      },
+    });
+
     await tx.order.update({
       where: { id: order.id },
       data: { status: "PROCESSING" },
@@ -57,11 +79,34 @@ export async function startOrderAgentRun(
     });
   });
 
-  void runAgent({ runId: agentRun.id, orderId: order.id, llmOverride });
-
   return {
     run_id: agentRun.id,
     status: "RUNNING",
     stream_url: `/api/agent-runs/${agentRun.id}/stream`,
   };
+}
+
+// Pendaftaran terbuka untuk umum, jadi pemakaian kuota AI per akun dibatasi.
+const MAX_UNPAID_AUTO_RUNS = 10;
+
+/** Agen langsung menghitung pesanan pembeli; null berarti menunggu penjual. */
+export async function startAgentForBuyer(orderId: string, customerId: string) {
+  try {
+    const unpaid = await db.order.count({
+      where: {
+        customer_id: customerId,
+        status: {
+          in: ["DRAFT", "PROCESSING", "AWAITING_APPROVAL", "AWAITING_PAYMENT"],
+        },
+      },
+    });
+    if (unpaid > MAX_UNPAID_AUTO_RUNS) {
+      return null;
+    }
+    resolveModel();
+    return await startOrderAgentRun(orderId);
+  } catch (err: unknown) {
+    console.error(`Agen belum berjalan untuk pesanan ${orderId}:`, err);
+    return null;
+  }
 }

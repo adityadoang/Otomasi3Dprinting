@@ -1,26 +1,28 @@
-import { OrderForm, type CustomerOption } from "@/components/orders/OrderForm";
-import { listCustomers } from "@/lib/queries";
+import type { Metadata } from "next";
+import { OrderForm } from "@/components/orders/OrderForm";
+import { requirePageUser } from "@/lib/auth/current-user";
+import { listCustomers, listFilaments } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Pesan cetakan" };
 
 export default async function NewOrderPage() {
-  let customers: CustomerOption[] = [];
-  let dbError = false;
-
-  try {
-    customers = await listCustomers();
-  } catch {
-    dbError = true;
-  }
-
+  const user = await requirePageUser("/orders/new");
+  const isSeller = user.role === "SELLER";
+  const [customers, filaments] = await Promise.all([
+    listCustomers(),
+    listFilaments(),
+  ]);
   return (
-    <div className="space-y-4">
-      {dbError && (
-        <div className="mx-auto max-w-2xl rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          Database belum terhubung sehingga daftar pelanggan sintetis belum dapat dimuat.
-        </div>
-      )}
-      <OrderForm customers={customers} />
-    </div>
+    <OrderForm
+      customers={
+        isSeller
+          ? customers
+          : customers.filter((c) => c.id === user.customer_id)
+      }
+      filaments={filaments}
+      email={user.email}
+      isSeller={isSeller}
+    />
   );
 }

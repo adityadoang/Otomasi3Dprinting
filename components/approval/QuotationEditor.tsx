@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { formatIdr } from "@/lib/utils/money";
 import { utcDateToWibLocalInput, wibLocalToUtcDate } from "@/lib/utils/time";
 
 export type PrinterOption = {
@@ -26,6 +27,7 @@ export type PrinterOption = {
 type QuotationEditorProps = {
   quotationId: string;
   currentPriceIdr: number;
+  priceCeilingIdr: number;
   currentPrinterId: string | null;
   currentProposedStart: string | null;
   activePrinters: PrinterOption[];
@@ -36,6 +38,7 @@ type QuotationEditorProps = {
 export function QuotationEditor({
   quotationId,
   currentPriceIdr,
+  priceCeilingIdr,
   currentPrinterId,
   currentProposedStart,
   activePrinters,
@@ -55,7 +58,7 @@ export function QuotationEditor({
   const [isSaving, setIsSaving] = useState(false);
 
   const selectedPrinterName =
-    activePrinters.find((p) => p.id === printerId)?.name ?? "Pilih mesin printer";
+    activePrinters.find((p) => p.id === printerId)?.name ?? "Pilih mesin";
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -63,7 +66,14 @@ export function QuotationEditor({
 
     const parsedPrice = Number.parseInt(priceIdr, 10);
     if (!Number.isInteger(parsedPrice) || parsedPrice <= 0) {
-      setErrorMsg("Harga jual harus berupa bilangan bulat lebih dari 0.");
+      setErrorMsg("Harga maksimal harus berupa bilangan bulat lebih dari 0.");
+      return;
+    }
+
+    if (parsedPrice > priceCeilingIdr) {
+      setErrorMsg(
+        `Harga maksimal hanya bisa diturunkan dari ${formatIdr(priceCeilingIdr)}.`
+      );
       return;
     }
 
@@ -79,7 +89,7 @@ export function QuotationEditor({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          rounded_price_idr: parsedPrice,
+          max_price_idr: parsedPrice,
           ...(printerId ? { printer_id: printerId } : {}),
           proposed_start: utcStart.toISOString(),
         }),
@@ -92,16 +102,16 @@ export function QuotationEditor({
       if (!res.ok) {
         const msg =
           data.error?.code === "SLOT_CONFLICT"
-            ? `Konflik Jadwal (409 SLOT_CONFLICT): ${data.error.message}`
-            : (data.error?.message ?? "Gagal menyimpan perubahan quotation.");
+            ? `Jadwal bentrok. ${data.error.message}`
+            : (data.error?.message ?? "Gagal menyimpan perubahan.");
         setErrorMsg(msg);
         return;
       }
 
-      toast.success("Perubahan draf quotation berhasil disimpan.");
+      toast.success("Perubahan disimpan.");
       onSaved();
     } catch {
-      setErrorMsg("Terjadi kesalahan jaringan saat menyimpan quotation.");
+      setErrorMsg("Tidak dapat terhubung ke server.");
     } finally {
       setIsSaving(false);
     }
@@ -110,27 +120,31 @@ export function QuotationEditor({
   return (
     <form
       onSubmit={handleSave}
-      className="space-y-4 rounded-lg border border-slate-200 bg-slate-50/70 p-4"
+      className="space-y-4 rounded-xl bg-neutral-100 p-4"
     >
-      <div className="text-sm font-semibold text-slate-900">
-        Edit Harga &amp; Jadwal Sebelum Persetujuan
+      <div className="text-sm font-semibold text-neutral-900">
+        Ubah harga, mesin, atau jam mulai
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor="edit-price">Harga Jual (IDR)</Label>
+          <Label htmlFor="edit-price">Harga maksimal (Rp)</Label>
           <Input
             id="edit-price"
             type="number"
-            min={1}
+            min={1000}
+            max={priceCeilingIdr}
             step={500}
             value={priceIdr}
             onChange={(e) => setPriceIdr(e.target.value)}
           />
+          <p className="text-xs text-muted-foreground">
+            Paling tinggi {formatIdr(priceCeilingIdr)} dari hitungan agen
+          </p>
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="edit-printer">Mesin Printer</Label>
+          <Label htmlFor="edit-printer">Mesin</Label>
           <Select
             value={printerId}
             onValueChange={(val) => {
@@ -152,7 +166,7 @@ export function QuotationEditor({
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="edit-start">Waktu Mulai Cetak (WIB)</Label>
+        <Label htmlFor="edit-start">Mulai cetak (WIB)</Label>
         <Input
           id="edit-start"
           type="datetime-local"
@@ -184,7 +198,7 @@ export function QuotationEditor({
         </Button>
         <Button type="submit" size="sm" disabled={isSaving}>
           {isSaving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-          Simpan Perubahan
+          Simpan perubahan
         </Button>
       </div>
     </form>

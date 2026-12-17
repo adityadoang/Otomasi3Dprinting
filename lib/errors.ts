@@ -7,6 +7,11 @@ export const ERROR_CODES = {
   UNSUPPORTED_FORMAT: "UNSUPPORTED_FORMAT",
   AGENT_FAILED: "AGENT_FAILED",
   DB_UNAVAILABLE: "DB_UNAVAILABLE",
+  STORAGE_UNAVAILABLE: "STORAGE_UNAVAILABLE",
+  UNAUTHORIZED: "UNAUTHORIZED",
+  FORBIDDEN: "FORBIDDEN",
+  RATE_LIMITED: "RATE_LIMITED",
+  PAYMENT_UNAVAILABLE: "PAYMENT_UNAVAILABLE",
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -52,6 +57,19 @@ export function toErrorResponse(err: unknown): {
           code: err.code,
           message: err.message,
           ...(err.details !== undefined ? { details: err.details } : {}),
+        },
+      },
+    };
+  }
+
+  // P2034: transaksi Serializable kalah balapan dengan transaksi lain.
+  if ((err as { code?: unknown } | null)?.code === "P2034") {
+    return {
+      status: 409,
+      body: {
+        error: {
+          code: ERROR_CODES.INVALID_STATE,
+          message: "Data baru saja berubah. Muat ulang lalu coba lagi.",
         },
       },
     };

@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { AppShell } from "@/components/layout/AppShell";
+import { getCurrentUser } from "@/lib/auth/current-user";
+import { countPendingApprovals } from "@/lib/queries/seller";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
-const inter = Inter({
+const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
   variable: "--font-sans",
 });
@@ -16,32 +18,43 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "PrintFlow Agent | Asisten Pra-Produksi 3D Printing Custom",
+    default: "PrintFlow Agent",
     template: "%s | PrintFlow Agent",
   },
   description:
-    "Aplikasi berbasis Agentic AI dengan Human-in-the-Loop untuk studio 3D printing custom: parsing STL/OBJ, cek stok filamen, cari slot mesin, kalkulasi HPP, dan draf quotation.",
+    "Pesan cetak 3D dari file STL atau OBJ. Agen AI menghitung harga tertingginya, penjual memeriksa sebelum tagihan dikirim.",
   openGraph: {
-    title: "PrintFlow Agent — Asisten Pra-Produksi 3D Printing Custom",
+    title: "PrintFlow Agent",
     description:
-      "Agen AI otonom dengan kontrol persetujuan manusia untuk memproses pesanan 3D printing dari file mentah hingga quotation siap kirim.",
+      "Pesan cetak 3D dari file STL atau OBJ dengan harga yang tidak akan naik.",
     type: "website",
     locale: "id_ID",
     siteName: "PrintFlow Agent",
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const user = await getCurrentUser().catch(() => null);
+  const pendingApprovals =
+    user?.role === "SELLER"
+      ? await countPendingApprovals().catch(() => 0)
+      : 0;
+
   return (
     <html lang="id">
       <body
-        className={`${inter.variable} ${jetbrainsMono.variable} font-sans antialiased`}
+        className={`${jakarta.variable} ${jetbrainsMono.variable} font-sans antialiased`}
       >
-        <AppShell>{children}</AppShell>
+        <AppShell
+          user={user ? { name: user.name, role: user.role } : null}
+          pendingApprovals={pendingApprovals}
+        >
+          {children}
+        </AppShell>
         <Toaster richColors position="top-right" />
       </body>
     </html>

@@ -7,24 +7,29 @@ const WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 10;
 
 const globalForRateLimit = globalThis as unknown as {
-  agentRunRateMap?: Map<string, RateEntry>;
+  rateMap?: Map<string, RateEntry>;
 };
 
-const rateMap =
-  globalForRateLimit.agentRunRateMap ?? new Map<string, RateEntry>();
+const rateMap = globalForRateLimit.rateMap ?? new Map<string, RateEntry>();
 if (process.env.NODE_ENV !== "production") {
-  globalForRateLimit.agentRunRateMap = rateMap;
+  globalForRateLimit.rateMap = rateMap;
 }
 
-export function checkAgentRunRateLimit(ip: string): {
+export function getClientIp(request: Request): string {
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  return forwardedFor?.split(",")[0]?.trim() || "local";
+}
+
+/** Batas per menit per kunci, misalnya `login:1.2.3.4`. Berlaku per instance. */
+export function checkRateLimit(key: string): {
   allowed: boolean;
   retryAfterSeconds: number;
 } {
   const now = Date.now();
-  const entry = rateMap.get(ip);
+  const entry = rateMap.get(key);
 
   if (!entry || now >= entry.resetAt) {
-    rateMap.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+    rateMap.set(key, { count: 1, resetAt: now + WINDOW_MS });
     return { allowed: true, retryAfterSeconds: 0 };
   }
 

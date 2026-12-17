@@ -1,13 +1,14 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import type { AgentRunContext } from "./context";
 import { compileAndSaveScultaModel } from "@/lib/sculta/generate-model";
 
-export const generate3dModelWithSculta = tool({
+export const createGenerate3dModelTool = (run: AgentRunContext) =>
+  tool({
   description:
     "Membuat file model 3D .stl yang watertight beserta pratinjau PNG menggunakan bahasa deklaratif Sculta-Pipe (wrong-nebula/sculta) dari deskripsi pesanan apabila pesanan belum memiliki file 3D. Hasilnya otomatis ditautkan ke pesanan.",
-  parameters: z.object({
-    order_id: z.string().uuid(),
+  inputSchema: z.object({
     file_name: z
       .string()
       .min(2)
@@ -34,7 +35,7 @@ export const generate3dModelWithSculta = tool({
       });
 
       await db.order.update({
-        where: { id: input.order_id },
+        where: { id: run.orderId },
         data: { model_file_id: saved.file_id },
       });
 

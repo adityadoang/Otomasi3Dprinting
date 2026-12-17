@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { requireSeller } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { getQuotationDetail } from "@/lib/queries";
 import { editPendingQuotation } from "@/lib/quotations/edit-quotation";
@@ -10,13 +11,13 @@ const uuidSchema = z.string().uuid();
 
 const patchQuotationSchema = z
   .object({
-    rounded_price_idr: z.number().int().positive("Harga harus lebih dari 0.").optional(),
+    max_price_idr: z.number().int().min(1000, "Harga minimal Rp1.000.").optional(),
     printer_id: z.string().uuid("ID printer tidak valid.").optional(),
     proposed_start: z.string().datetime({ offset: true }).optional(),
   })
   .refine(
     (val) =>
-      val.rounded_price_idr !== undefined ||
+      val.max_price_idr !== undefined ||
       val.printer_id !== undefined ||
       val.proposed_start !== undefined,
     { message: "Minimal satu field harus diubah." }
@@ -27,6 +28,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    await requireSeller();
     const { id } = await context.params;
     if (!uuidSchema.safeParse(id).success) {
       return NextResponse.json(
@@ -53,6 +55,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    await requireSeller();
     const { id } = await context.params;
     if (!uuidSchema.safeParse(id).success) {
       return NextResponse.json(

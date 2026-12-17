@@ -2,12 +2,20 @@ import type { MaterialCode } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { FilamentProfile, MaterialCodeType } from "./print-estimator";
 
+/** Memakai data warna yang diminta; bila warnanya tidak ada, rata-rata material. */
 export async function getFilamentProfile(
-  materialCode: MaterialCodeType
+  materialCode: MaterialCodeType,
+  colorName?: string
 ): Promise<FilamentProfile | null> {
-  const rows = await db.filament.findMany({
+  const all = await db.filament.findMany({
     where: { material_code: materialCode as MaterialCode },
   });
+
+  const wanted = colorName?.trim().toLowerCase();
+  const sameColor = all.filter(
+    (r) => r.color_name.trim().toLowerCase() === wanted
+  );
+  const rows = sameColor.length > 0 ? sameColor : all;
 
   if (rows.length === 0) {
     return null;

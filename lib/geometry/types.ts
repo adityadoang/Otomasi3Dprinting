@@ -19,4 +19,6 @@ export type GeometryMetadata = {
   volume_cm3: number;
   is_watertight: boolean;
   warnings: string[];
+  /** Lebar relatif tiap lapisan dari bawah ke atas; hanya untuk gambar. */
+  silhouette?: number[];
 };

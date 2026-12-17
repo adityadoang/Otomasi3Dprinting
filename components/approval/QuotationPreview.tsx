@@ -2,8 +2,13 @@
 
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Panel, PanelTitle, pillOutline } from "@/components/shared/ui";
+import { cn } from "@/lib/utils";
+import {
+  formatDuration,
+  formatGrams,
+  MATERIAL_LABEL,
+} from "@/lib/utils/labels";
 import { formatIdr } from "@/lib/utils/money";
 import { formatWibDateTime } from "@/lib/utils/time";
 
@@ -16,7 +21,7 @@ export type QuotationPreviewProps = {
   quantity: number;
   filamentGramsTotal: number;
   printMinutesTotal: number;
-  roundedPriceIdr: number;
+  maxPriceIdr: number;
   printerName: string | null;
   proposedStart: string | null;
   proposedEnd: string | null;
@@ -25,17 +30,17 @@ export type QuotationPreviewProps = {
 export function QuotationPreview(props: QuotationPreviewProps) {
   const [copied, setCopied] = useState(false);
 
-  const durationHours = (props.printMinutesTotal / 60).toFixed(1);
-
   const messageText = [
-    `Penawaran Harga PrintFlow Studio (${props.quotationCode})`,
-    `Pesanan: ${props.orderCode} - ${props.customerName}`,
-    `Spesifikasi: ${props.materialCode} ${props.colorName}, ${props.quantity} pcs`,
-    `Estimasi Material: ${props.filamentGramsTotal} g | Durasi Cetak: ${props.printMinutesTotal} menit (~${durationHours} jam)`,
-    `Mesin & Jadwal: ${props.printerName ?? "Menunggu penjadwalan"} (${formatWibDateTime(props.proposedStart)} s.d. ${formatWibDateTime(props.proposedEnd)})`,
-    `Total Harga: ${formatIdr(props.roundedPriceIdr)}`,
+    `Penawaran PrintFlow ${props.quotationCode}`,
+    `Pesanan: ${props.orderCode}, ${props.customerName}`,
+    `Cetakan: ${MATERIAL_LABEL[props.materialCode]} ${props.colorName}, ${props.quantity} buah`,
+    `Paling banyak ${formatGrams(props.filamentGramsTotal)} filamen dan ${formatDuration(props.printMinutesTotal)} cetak`,
+    props.printerName && props.proposedStart
+      ? `Jadwal: ${props.printerName}, ${formatWibDateTime(props.proposedStart)} sampai ${formatWibDateTime(props.proposedEnd)}`
+      : "Jadwal: menunggu mesin kosong",
+    `Harga maksimal: ${formatIdr(props.maxPriceIdr)}. Harga akhir bisa lebih murah, tidak bisa lebih mahal.`,
     ``,
-    `Silakan konfirmasi jika penawaran ini disetujui untuk segera diproduksi.`,
+    `Pesanan masuk antrean cetak setelah DP 50% atau pembayaran penuh diterima.`,
   ].join("\n");
 
   async function handleCopy() {
@@ -44,37 +49,26 @@ export function QuotationPreview(props: QuotationPreviewProps) {
     setTimeout(() => setCopied(false), 1800);
   }
 
+  const Icon = copied ? Check : Copy;
   return (
-    <Card className="border-emerald-200 bg-emerald-50/40">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-semibold text-emerald-950">
-          Draf Teks Quotation Siap Kirim
-        </CardTitle>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleCopy}
-          className="gap-1.5 bg-white"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Tersalin</span>
-            </>
-          ) : (
-            <>
-              <Copy className="h-3.5 w-3.5" />
-              <span>Salin Teks</span>
-            </>
-          )}
-        </Button>
-      </CardHeader>
-      <CardContent>
-        <pre className="whitespace-pre-wrap rounded-md border bg-white p-3 font-sans text-xs leading-relaxed text-slate-800">
-          {messageText}
-        </pre>
-      </CardContent>
-    </Card>
+    <Panel className="max-xl:order-1">
+      <PanelTitle
+        aside={
+          <button
+            type="button"
+            onClick={handleCopy}
+            className={cn(pillOutline, "min-h-9 px-4")}
+          >
+            <Icon className="h-3.5 w-3.5" aria-hidden />
+            {copied ? "Tersalin" : "Salin teks"}
+          </button>
+        }
+      >
+        Teks tagihan untuk pembeli
+      </PanelTitle>
+      <p className="rounded-xl bg-neutral-100 p-4 text-sm whitespace-pre-wrap">
+        {messageText}
+      </p>
+    </Panel>
   );
 }

@@ -71,7 +71,7 @@ export const CUSTOM_LLM_PRESETS: CustomLlmPreset[] = [
     id: "openrouter",
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "google/gemini-2.0-flash-001",
+    defaultModel: "google/gemini-3.8-flash",
     apiKeyHint: "sk-or-v1-...",
   },
   {

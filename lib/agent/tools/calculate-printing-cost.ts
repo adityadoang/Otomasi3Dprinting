@@ -6,20 +6,20 @@ import { loadPricingSettings } from "@/lib/pricing/settings";
 
 export const calculatePrintingCost = tool({
   description:
-    "Menghitung HPP (harga pokok produksi) dalam Rupiah bulat dan harga jual yang disarankan berdasarkan gramasi, durasi cetak, post-processing, dan margin.",
-  parameters: z.object({
+    "Menghitung HPP (harga pokok produksi) dalam Rupiah bulat dan harga jual yang disarankan berdasarkan gramasi, durasi cetak, post-processing, dan margin studio.",
+  inputSchema: z.object({
     filament_grams_total: z.number().positive(),
     material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"]),
+    color_name: z.string().min(1).max(50),
     print_minutes_total: z.number().int().positive(),
     post_processing: z
       .enum(["NONE", "BASIC_SANDING", "PAINTING", "ASSEMBLY"])
       .default("NONE"),
-    margin_percent: z.number().min(0).max(300).default(40),
   }),
   execute: async (input) => {
     try {
       const [profile, settings] = await Promise.all([
-        getFilamentProfile(input.material_code),
+        getFilamentProfile(input.material_code, input.color_name),
         loadPricingSettings(),
       ]);
 
@@ -37,7 +37,7 @@ export const calculatePrintingCost = tool({
         price_per_gram_idr: profile.price_per_gram_idr,
         print_minutes_total: input.print_minutes_total,
         post_processing: input.post_processing,
-        margin_percent: input.margin_percent,
+        margin_percent: settings.default_margin_percent,
         settings,
       });
     } catch (err: unknown) {

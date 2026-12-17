@@ -1,16 +1,17 @@
 import type { Prisma } from "@prisma/client";
 import {
   generateText,
-  type StepResult,
+  stepCountIs,
+  type Tool,
   type ToolExecutionOptions,
 } from "ai";
-import type { z } from "zod";
 import { db } from "@/lib/db";
-import { AGENT_CONFIG, resolveModel } from "./config";
+import { AGENT_CONFIG, resolveModel, resolveTemperature } from "./config";
 import type { LlmOverride } from "./llm-override";
 import { appendLog } from "./logger";
+import { summarizeToolResult } from "./summarize-result";
 import { SYSTEM_PROMPT } from "./system-prompt";
-import { agentTools } from "./tools";
+import { createAgentTools } from "./tools";
 
 type ToolRecord = {
   tool_name: string;
@@ -27,34 +28,6 @@ function isTimeoutError(err: unknown): boolean {
     err.message.toLowerCase().includes("timeout") ||
     err.message.toLowerCase().includes("aborted")
   );
-}
-
-function summarizeToolResult(toolName: string, output: unknown): string {
-  if (
-    output !== null &&
-    typeof output === "object" &&
-    "error" in (output as Record<string, unknown>)
-  ) {
-    return `Tool ${toolName} mengembalikan error.`;
-  }
-  switch (toolName) {
-    case "generate_3d_model_with_sculta":
-      return "Model 3D berhasil dibuat dan dikompilasi dengan Sculta.";
-    case "parse_3d_model_metadata":
-      return "Metadata geometri model 3D berhasil dibaca.";
-    case "calculate_print_estimate":
-      return "Estimasi filamen dan durasi cetak diperoleh.";
-    case "check_filament_inventory":
-      return "Pemeriksaan stok filamen selesai.";
-    case "find_available_printer_slot":
-      return "Pencarian slot mesin cetak selesai.";
-    case "calculate_printing_cost":
-      return "Kalkulasi HPP dan harga jual selesai.";
-    case "create_pending_quotation":
-      return "Draf quotation PENDING_APPROVAL berhasil dibuat.";
-    default:
-      return "Hasil diterima.";
-  }
 }
 
 export async function runAgent(params: {
@@ -142,8 +115,6 @@ export async function runAgent(params: {
   });
 
   const orderContext = {
-    agent_run_id: params.runId,
-    order_id: order.id,
     order_code: order.order_code,
     customer_name: order.customer.name,
     material_code: order.material_code,
@@ -171,18 +142,13 @@ export async function runAgent(params: {
       : "Pesanan ini belum memiliki file 3D. Panggil generate_3d_model_with_sculta terlebih dahulu untuk membuat model 3D watertight dalam satuan mm sesuai deskripsi di notes (atau bentuk dasar yang sesuai jika notes singkat), lalu lanjutkan ke estimasi dan quotation.",
   ].join("\n\n");
 
-  function wrapTool<P extends z.ZodTypeAny, R>(
+  function wrapTool<INPUT, OUTPUT>(
     toolName: string,
-    target: {
-      description?: string;
-      parameters: P;
-      execute?: (args: z.infer<P>, options: ToolExecutionOptions) => PromiseLike<R>;
-    }
-  ) {
+    target: Tool<INPUT, OUTPUT>
+  ): Tool<INPUT, OUTPUT> {
     return {
-      description: target.description,
-      parameters: target.parameters,
-      execute: async (args: z.infer<P>, options: ToolExecutionOptions): Promise<R> => {
+      ...target,
+      execute: async (args: INPUT, options: ToolExecutionOptions) => {
         totalToolCalls += 1;
         await enqueueLog((idx) =>
           appendLog(params.runId, idx, "TOOL_CALL", `Memanggil ${toolName}`, {
@@ -192,7 +158,7 @@ export async function runAgent(params: {
         );
 
         const startMs = Date.now();
-        const result = await target.execute!(args, options);
+        const result = (await target.execute!(args, options)) as OUTPUT;
         const durationMs = Date.now() - startMs;
 
         toolRecords.push({
@@ -216,9 +182,10 @@ export async function runAgent(params: {
 
         return result;
       },
-    };
+    } as Tool<INPUT, OUTPUT>;
   }
 
+  const agentTools = createAgentTools(params);
   const loggedTools = {
     generate_3d_model_with_sculta: wrapTool(
       "generate_3d_model_with_sculta",
@@ -256,10 +223,10 @@ export async function runAgent(params: {
       system: SYSTEM_PROMPT,
       prompt: userPrompt,
       tools: loggedTools,
-      maxSteps: AGENT_CONFIG.maxSteps,
-      temperature: AGENT_CONFIG.temperature,
+      stopWhen: stepCountIs(AGENT_CONFIG.maxSteps),
+      temperature: resolveTemperature(modelConfig.modelName),
       abortSignal: AbortSignal.timeout(AGENT_CONFIG.requestTimeoutMs),
-      onStepFinish: async (step: StepResult<typeof loggedTools>) => {
+      onStepFinish: async (step) => {
         const thoughtText = step.text?.trim();
         if (thoughtText) {
           await enqueueLog((idx) =>
@@ -268,6 +235,39 @@ export async function runAgent(params: {
         }
       },
     });
+  }
+
+  async function finishAtCheckpoint(
+    quotationId: string,
+    totalTokens: number | null
+  ) {
+    await enqueueLog((idx) =>
+      appendLog(
+        params.runId,
+        idx,
+        "CHECKPOINT",
+        "Penawaran siap diperiksa. Pembeli belum menerima harga apa pun."
+      )
+    );
+
+    await db.agentRun.update({
+      where: { id: params.runId },
+      data: {
+        status: "AWAITING_APPROVAL",
+        model_name: modelConfig.modelName.slice(0, 50),
+        total_tokens: totalTokens,
+        checkpoint_state: {
+          quotation_id: quotationId,
+          tool_outputs: toolRecords,
+        } as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    return {
+      status: "AWAITING_APPROVAL" as const,
+      modelName: modelConfig.modelName,
+      quotationId,
+    };
   }
 
   try {
@@ -297,33 +297,10 @@ export async function runAgent(params: {
     });
 
     if (createdQuotation) {
-      await enqueueLog((idx) =>
-        appendLog(
-          params.runId,
-          idx,
-          "CHECKPOINT",
-          "Draf quotation siap dan menunggu persetujuan pemilik (Human-in-the-Loop)."
-        )
+      return await finishAtCheckpoint(
+        createdQuotation.id,
+        result.totalUsage?.totalTokens ?? null
       );
-
-      await db.agentRun.update({
-        where: { id: params.runId },
-        data: {
-          status: "AWAITING_APPROVAL",
-          model_name: modelConfig.modelName.slice(0, 50),
-          total_tokens: result.usage?.totalTokens ?? null,
-          checkpoint_state: {
-            quotation_id: createdQuotation.id,
-            tool_outputs: toolRecords,
-          } as unknown as Prisma.InputJsonValue,
-        },
-      });
-
-      return {
-        status: "AWAITING_APPROVAL",
-        modelName: modelConfig.modelName,
-        quotationId: createdQuotation.id,
-      };
     }
 
     const failureReason =
@@ -341,7 +318,7 @@ export async function runAgent(params: {
         data: {
           status: "FAILED",
           failure_reason: failureReason.slice(0, 255),
-          total_tokens: result.usage?.totalTokens ?? null,
+          total_tokens: result.totalUsage?.totalTokens ?? null,
           finished_at: new Date(),
         },
       }),
@@ -361,6 +338,16 @@ export async function runAgent(params: {
       err instanceof Error
         ? err.message
         : "Eksekusi agen mengalami kegagalan tak terduga.";
+
+    // Model bisa gagal setelah draf tersimpan (misalnya saat menulis penutup).
+    // Draf itu tetap sah, jadi lanjutkan ke persetujuan alih-alih menandai gagal.
+    const savedQuotation = await db.quotation
+      .findUnique({ where: { agent_run_id: params.runId } })
+      .catch(() => null);
+    if (savedQuotation) {
+      return await finishAtCheckpoint(savedQuotation.id, null);
+    }
+
     await enqueueLog((idx) =>
       appendLog(params.runId, idx, "ERROR", message)
     ).catch(() => undefined);

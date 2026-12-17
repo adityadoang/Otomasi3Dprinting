@@ -4,6 +4,7 @@ import {
   computeVolumeCm3,
   isWatertight,
 } from "./mesh-metrics";
+import { computeSilhouette } from "./silhouette";
 import type { GeometryMetadata, ParsedMesh } from "./types";
 
 type GltfJson = {
@@ -446,6 +447,7 @@ export function convertGlbToStl(
       warnings: watertight
         ? []
         : ["Mesh hasil rekonstruksi neural memiliki celah minor (non-watertight); estimasi volume menggunakan tanda medium."],
+      silhouette: computeSilhouette(parsedMesh),
     },
   };
 }

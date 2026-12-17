@@ -1,11 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
-import { MAX_UPLOAD_BYTES, saveUploadedModelFile } from "@/lib/files/upload-file";
+import { MAX_UPLOAD_BYTES } from "@/lib/files/limits";
+import {
+  registerStoredModelFile,
+  saveUploadedModelFile,
+} from "@/lib/files/upload-file";
 
 export const runtime = "nodejs";
 
+const registerSchema = z.object({
+  stored_name: z.string().max(60),
+  original_name: z.string().trim().min(1).max(255),
+});
+
 export async function POST(request: NextRequest) {
   try {
+    await requireUser();
+
+    if (request.headers.get("content-type")?.startsWith("application/json")) {
+      const parsed = registerSchema.safeParse(
+        await request.json().catch(() => null)
+      );
+      if (!parsed.success) {
+        return NextResponse.json(
+          {
+            error: {
+              code: ERROR_CODES.VALIDATION_ERROR,
+              message: "Data file yang diunggah tidak valid.",
+            },
+          },
+          { status: 400 }
+        );
+      }
+      const registered = await registerStoredModelFile(
+        parsed.data.stored_name,
+        parsed.data.original_name
+      );
+      return NextResponse.json(registered, { status: 201 });
+    }
+
     const contentLengthHeader = request.headers.get("content-length");
     if (contentLengthHeader) {
       const contentLength = Number.parseInt(contentLengthHeader, 10);

@@ -140,7 +140,7 @@ describe("3D geometry parsers and mesh metrics", () => {
       bytes.byteOffset + bytes.byteLength
     );
     const mesh = parseStl(arrayBuffer);
-    expect(mesh.format).toBe("stl_ascii");
+    expect(mesh.format).toBe("stl_binary");
     expect(computeVolumeCm3(mesh)).toBeGreaterThan(10);
     expect(isWatertight(mesh)).toBe(true);
   });

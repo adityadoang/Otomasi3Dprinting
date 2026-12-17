@@ -3,7 +3,7 @@ import { z } from "zod";
 const envSchema = z.object({
   DATABASE_URL: z.string().optional().default(""),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional().default(""),
-  GOOGLE_GENERATIVE_AI_MODEL: z.string().optional().default("gemini-2.0-flash"),
+  GOOGLE_GENERATIVE_AI_MODEL: z.string().optional().default("gemini-3.8-flash"),
   OPENAI_API_KEY: z.string().optional().default(""),
   OPENAI_MODEL: z.string().optional().default("gpt-4o-mini"),
   CUSTOM_LLM_BASE_URL: z.string().optional().default(""),

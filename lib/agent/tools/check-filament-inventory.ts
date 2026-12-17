@@ -10,7 +10,7 @@ function round2(val: number): number {
 export const checkFilamentInventory = tool({
   description:
     "Memeriksa apakah stok filamen dengan material dan warna yang diminta mencukupi kebutuhan, termasuk margin cadangan 10%.",
-  parameters: z.object({
+  inputSchema: z.object({
     material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"]),
     color_name: z.string().min(1).max(50),
     required_grams: z.number().positive(),

@@ -1,12 +1,28 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import {
+  Box,
+  Calculator,
+  Loader2,
+  Minus,
+  Plus,
+  ShieldCheck,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChoiceCards } from "@/components/shared/ChoiceCards";
+import { Spool } from "@/components/shared/Spool";
+import {
+  Fact,
+  FormError,
+  PageHeader,
+  Panel,
+  pillPrimary,
+  Row,
+} from "@/components/shared/ui";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -18,9 +34,16 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { utcDateToWibLocalInput, wibLocalToUtcDate } from "@/lib/utils/time";
+import { uploadModelFile } from "@/lib/client/upload-model";
+import { cn } from "@/lib/utils";
+import { FINISHING_LABEL, MATERIAL_LABEL } from "@/lib/utils/labels";
+import {
+  formatWibDay,
+  utcDateToWibLocalInput,
+  wibLocalToUtcDate,
+} from "@/lib/utils/time";
 import { FileUploader } from "./FileUploader";
-import { Model3DViewer } from "./Model3DViewer";
+import { Model3DViewer, type ViewerModelFormat } from "./Model3DViewer";
 import {
   ScultaModelGenerator,
   type GeneratedModelInfo,
@@ -32,52 +55,115 @@ export type CustomerOption = {
   contact: string;
 };
 
-type FilamentOption = {
-  id: string;
-  material_code: "PLA" | "PETG" | "ABS" | "RESIN_STD";
+export type FilamentOption = {
+  material_code: string;
   color_name: string;
-  brand: string;
+  color_hex: string;
   available_grams: number;
+  printable: boolean;
 };
 
+const MATERIALS = [
+  { code: "PLA", note: "Kaku dan rapi" },
+  { code: "PETG", note: "Lebih ulet" },
+  { code: "ABS", note: "Tahan panas" },
+  { code: "RESIN_STD", note: "Detail halus" },
+];
+
+const FINISHINGS = [
+  { code: "NONE", note: "Langsung dari mesin" },
+  { code: "BASIC_SANDING", note: "Permukaan halus" },
+  { code: "PAINTING", note: "Diamplas lalu dicat" },
+  { code: "ASSEMBLY", note: "Disatukan penjual" },
+];
+
+const NEXT_STEPS = [
+  {
+    icon: Calculator,
+    title: "Agen AI menghitung",
+    text: "Berat filamen, lama cetak, jadwal, dan harga maksimal",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Penjual memeriksa",
+    text: "Tagihan baru dikirim setelah disetujui",
+  },
+  {
+    icon: Wallet,
+    title: "Kamu membayar",
+    text: "DP 50% atau lunas, lalu pesanan masuk antrean",
+  },
+];
+
 const orderFormSchema = z.object({
-  customer_id: z.string().uuid("Pilih pelanggan terlebih dahulu."),
+  customer_id: z.string().uuid("Pilih pemesannya dulu."),
   material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"], {
-    message: "Pilih material cetak.",
+    message: "Pilih bahan cetaknya.",
   }),
-  color_name: z.string().min(1, "Pilih warna filamen/resin."),
+  color_name: z.string().min(1, "Belum ada warna yang tersedia untuk bahan ini."),
   quantity: z
     .number({ message: "Jumlah harus berupa angka." })
     .int("Jumlah harus bilangan bulat.")
-    .min(1, "Jumlah minimal 1 unit.")
-    .max(500, "Jumlah maksimal 500 unit."),
+    .min(1, "Jumlah paling sedikit 1 buah.")
+    .max(500, "Jumlah paling banyak 500 buah."),
   post_processing: z.enum([
     "NONE",
     "BASIC_SANDING",
     "PAINTING",
     "ASSEMBLY",
   ]),
-  deadline_local: z.string().min(1, "Tentukan deadline pesanan."),
+  deadline_local: z.string().min(1, "Isi kapan kamu membutuhkannya."),
   notes: z.string().max(2000, "Catatan maksimal 2000 karakter.").optional(),
 });
 
-const MATERIAL_LABELS: Record<FilamentOption["material_code"], string> = {
-  PLA: "PLA (Serbaguna)",
-  PETG: "PETG (Kuat & Tahan Panas)",
-  ABS: "ABS (Teknikal)",
-  RESIN_STD: "Resin Standar (Detail Tinggi)",
-};
+function Section({
+  number,
+  title,
+  aside,
+  children,
+}: {
+  number: number;
+  title: string;
+  aside?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Panel className="sm:p-8">
+      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span
+          aria-hidden
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-200 text-sm font-semibold"
+        >
+          {number}
+        </span>
+        <h2 className="flex-1 text-xl font-semibold tracking-tight">{title}</h2>
+        {aside && <p className="text-xs text-ink-soft">{aside}</p>}
+      </div>
+      <div className="space-y-6">{children}</div>
+    </Panel>
+  );
+}
 
-const POST_PROCESSING_LABELS: Record<string, string> = {
-  NONE: "Tanpa Post-Processing (Rp0)",
-  BASIC_SANDING: "Amplas Dasar (+Rp5.000)",
-  PAINTING: "Cat / Finishing (+Rp15.000)",
-  ASSEMBLY: "Perakitan (+Rp10.000)",
-};
+function FieldError({ message }: { message?: string }) {
+  return message ? (
+    <p role="alert" className="text-xs font-medium text-red-700">
+      {message}
+    </p>
+  ) : null;
+}
 
-export function OrderForm({ customers }: { customers: CustomerOption[] }) {
+export function OrderForm({
+  customers,
+  filaments,
+  email,
+  isSeller,
+}: {
+  customers: CustomerOption[];
+  filaments: FilamentOption[];
+  email: string;
+  isSeller: boolean;
+}) {
   const router = useRouter();
-  const [filaments, setFilaments] = useState<FilamentOption[]>([]);
   const [inputMode, setInputMode] = useState<"upload" | "sculta">("upload");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(
@@ -86,10 +172,9 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
   const [generatedModel, setGeneratedModel] =
     useState<GeneratedModelInfo | null>(null);
   const [customerId, setCustomerId] = useState<string>(customers[0]?.id ?? "");
-  const [materialCode, setMaterialCode] =
-    useState<FilamentOption["material_code"]>("PLA");
-  const [colorName, setColorName] = useState<string>("Putih");
-  const [quantity, setQuantity] = useState<string>("5");
+  const [materialCode, setMaterialCode] = useState("PLA");
+  const [chosenColor, setColorName] = useState("Putih");
+  const [quantity, setQuantity] = useState("1");
   const [postProcessing, setPostProcessing] = useState<string>("NONE");
   const [deadlineLocal, setDeadlineLocal] = useState<string>(() => {
     const threeDaysAhead = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
@@ -100,38 +185,11 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    async function loadFilaments() {
-      try {
-        const res = await fetch("/api/filaments", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as { items: FilamentOption[] };
-        if (active) {
-          setFilaments(data.items ?? []);
-        }
-      } catch {
-        // Keep fallback empty state if unavailable
-      }
-    }
-    void loadFilaments();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const availableColors = useMemo(() => {
-    return filaments.filter((f) => f.material_code === materialCode);
-  }, [filaments, materialCode]);
-
-  useEffect(() => {
-    if (
-      availableColors.length > 0 &&
-      !availableColors.some((c) => c.color_name === colorName)
-    ) {
-      setColorName(availableColors[0].color_name);
-    }
-  }, [availableColors, colorName]);
+  const colors = filaments.filter((f) => f.material_code === materialCode);
+  const inStock = colors.filter((f) => f.available_grams >= 1);
+  const filament =
+    inStock.find((f) => f.color_name === chosenColor) ?? inStock[0];
+  const colorName = filament?.color_name ?? "";
 
   useEffect(() => {
     if (!selectedFile) {
@@ -145,8 +203,35 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
     };
   }, [selectedFile]);
 
-  const selectedCustomerName =
-    customers.find((c) => c.id === customerId)?.name ?? "Pilih pelanggan";
+  const customer = customers.find((c) => c.id === customerId);
+  // Model dari AI dipakai selama tab-nya terbuka atau tidak ada unggahan.
+  const generatedInUse =
+    inputMode === "sculta" || !selectedFile ? generatedModel : null;
+  const preview: {
+    name: string;
+    url: string;
+    format: ViewerModelFormat;
+  } | null = generatedInUse
+    ? {
+        name: generatedInUse.original_name,
+        url: generatedInUse.glb_url || generatedInUse.stl_url,
+        format: generatedInUse.glb_url ? "glb" : "stl",
+      }
+    : selectedFile && uploadedPreviewUrl
+      ? {
+          name: selectedFile.name,
+          url: uploadedPreviewUrl,
+          format: selectedFile.name.toLowerCase().endsWith(".obj")
+            ? "obj"
+            : "stl",
+        }
+      : null;
+
+  function changeQuantity(by: number) {
+    setQuantity((prev) =>
+      String(Math.min(500, Math.max(1, (Number(prev) || 1) + by)))
+    );
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -171,12 +256,13 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
         }
       }
       setFieldErrors(nextErrors);
+      setSubmitError("Masih ada isian yang perlu diperbaiki.");
       return;
     }
 
     const deadlineDate = wibLocalToUtcDate(parsed.data.deadline_local);
     if (Number.isNaN(deadlineDate.getTime())) {
-      setFieldErrors({ deadline_local: "Format tanggal deadline tidak valid." });
+      setFieldErrors({ deadline_local: "Tanggalnya tidak valid." });
       return;
     }
 
@@ -185,49 +271,10 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
 
     try {
       let modelFileId: string | null = null;
-
-      if (inputMode === "sculta" && generatedModel) {
-        modelFileId = generatedModel.file_id;
-      } else if (inputMode === "upload" && selectedFile) {
-        const formData = new FormData();
-        formData.append("file", selectedFile);
-
-        const uploadRes = await fetch("/api/files", {
-          method: "POST",
-          body: formData,
-        });
-        const uploadData = (await uploadRes.json()) as {
-          file_id?: string;
-          error?: { message?: string };
-        };
-
-        if (!uploadRes.ok || !uploadData.file_id) {
-          throw new Error(
-            uploadData.error?.message ?? "Gagal mengunggah file model 3D."
-          );
-        }
-        modelFileId = uploadData.file_id;
-      } else if (generatedModel) {
-        modelFileId = generatedModel.file_id;
+      if (generatedInUse) {
+        modelFileId = generatedInUse.file_id;
       } else if (selectedFile) {
-        const formData = new FormData();
-        formData.append("file", selectedFile);
-
-        const uploadRes = await fetch("/api/files", {
-          method: "POST",
-          body: formData,
-        });
-        const uploadData = (await uploadRes.json()) as {
-          file_id?: string;
-          error?: { message?: string };
-        };
-
-        if (!uploadRes.ok || !uploadData.file_id) {
-          throw new Error(
-            uploadData.error?.message ?? "Gagal mengunggah file model 3D."
-          );
-        }
-        modelFileId = uploadData.file_id;
+        modelFileId = await uploadModelFile(selectedFile);
       }
 
       const orderRes = await fetch("/api/orders", {
@@ -267,39 +314,54 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
     }
   }
 
-  return (
-    <Card className="mx-auto max-w-2xl bg-white">
-      <CardHeader>
-        <CardTitle>Buat Pesanan 3D Printing Baru</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div className="space-y-1.5">
-            <Label htmlFor="customer">Pelanggan</Label>
-            <Select
-              value={customerId}
-              onValueChange={(val) => {
-                if (val) setCustomerId(val);
-              }}
-            >
-              <SelectTrigger id="customer" className="w-full">
-                <SelectValue>{selectedCustomerName}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {customers.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {fieldErrors.customer_id && (
-              <p className="text-xs text-red-600">{fieldErrors.customer_id}</p>
-            )}
-          </div>
+  const stepButton =
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-200 transition-colors hover:bg-neutral-300";
 
-          <div className="space-y-2">
-            <Label>Model 3D (Unggah File atau Generate AI dari Teks/Gambar)</Label>
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <PageHeader
+        title={isSeller ? "Buat pesanan" : "Pesan cetakan"}
+        description="Tiga bagian, semuanya bisa diubah sebelum dikirim"
+      />
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] xl:gap-8">
+        <div className="min-w-0 space-y-4">
+          <Section
+            number={1}
+            title="Data pemesan"
+            aside={isSeller ? undefined : "Diisi dari akunmu"}
+          >
+            {isSeller ? (
+              <div className="space-y-2">
+                <Label htmlFor="customer">Pesanan atas nama</Label>
+                <Select
+                  value={customerId}
+                  onValueChange={(val) => {
+                    if (val) setCustomerId(val);
+                  }}
+                >
+                  <SelectTrigger id="customer" className="w-full">
+                    <SelectValue>{customer?.name ?? "Pilih pemesan"}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {customers.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <dl className="grid gap-4 sm:grid-cols-3">
+                <Fact label="Nama pemesan">{customer?.name}</Fact>
+                <Fact label="Nomor WhatsApp">{customer?.contact}</Fact>
+                <Fact label="Email">{email}</Fact>
+              </dl>
+            )}
+            <FieldError message={fieldErrors.customer_id} />
+          </Section>
+
+          <Section number={2} title="File 3D">
             <Tabs
               value={inputMode}
               onValueChange={(val) => {
@@ -308,35 +370,24 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
                 }
               }}
             >
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="upload">
-                  Unggah File (.stl / .obj)
+              <TabsList className="mb-2 w-full sm:w-fit">
+                <TabsTrigger value="upload" className="px-5">
+                  Unggah file
                 </TabsTrigger>
-                <TabsTrigger value="sculta">
-                  Teks / Gambar → 3D (Sculta AI)
+                <TabsTrigger value="sculta" className="px-5">
+                  Belum punya file
                 </TabsTrigger>
               </TabsList>
-              <TabsContent value="upload" className="space-y-3 pt-2">
+              <TabsContent value="upload">
                 <FileUploader
                   file={selectedFile}
-                  onFileSelect={(f) => {
-                    setSelectedFile(f);
-                    if (f) setGeneratedModel(null);
+                  onFileSelect={(file) => {
+                    setSelectedFile(file);
+                    if (file) setGeneratedModel(null);
                   }}
                 />
-                {selectedFile && uploadedPreviewUrl && (
-                  <Model3DViewer
-                    url={uploadedPreviewUrl}
-                    format={
-                      selectedFile.name.toLowerCase().endsWith(".obj")
-                        ? "obj"
-                        : "stl"
-                    }
-                    heightClassName="h-64"
-                  />
-                )}
               </TabsContent>
-              <TabsContent value="sculta" className="pt-2">
+              <TabsContent value="sculta">
                 <ScultaModelGenerator
                   generated={generatedModel}
                   onGenerated={(model, promptUsed) => {
@@ -350,171 +401,204 @@ export function OrderForm({ customers }: { customers: CustomerOption[] }) {
                 />
               </TabsContent>
             </Tabs>
-          </div>
+          </Section>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="material">Material</Label>
-              <Select
-                value={materialCode}
-                onValueChange={(val) => {
-                  if (val) {
-                    setMaterialCode(val as FilamentOption["material_code"]);
-                  }
-                }}
-              >
-                <SelectTrigger id="material" className="w-full">
-                  <SelectValue>{MATERIAL_LABELS[materialCode]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {(
-                    Object.keys(
-                      MATERIAL_LABELS
-                    ) as FilamentOption["material_code"][]
-                  ).map((code) => (
-                    <SelectItem key={code} value={code}>
-                      {MATERIAL_LABELS[code]}
-                    </SelectItem>
+          <Section number={3} title="Detail cetakan">
+            <ChoiceCards
+              legend="Bahan"
+              name="material"
+              value={materialCode}
+              onChange={setMaterialCode}
+              choices={MATERIALS.map(({ code, note }) => {
+                const options = filaments.filter(
+                  (f) => f.material_code === code
+                );
+                const printable = options.some((f) => f.printable);
+                return {
+                  value: code,
+                  label: MATERIAL_LABEL[code],
+                  note:
+                    options.length === 0
+                      ? "Belum tersedia"
+                      : printable
+                        ? note
+                        : "Mesinnya dirawat",
+                  disabled: !printable,
+                };
+              })}
+            />
+            {colors.length > 0 && (
+              <ChoiceCards
+                legend={`Warna ${MATERIAL_LABEL[materialCode]}`}
+                name="color"
+                value={colorName}
+                onChange={setColorName}
+                choices={colors.map((option) => ({
+                  value: option.color_name,
+                  label: option.color_name,
+                  note: option.available_grams < 1 ? "Stok habis" : undefined,
+                  disabled: option.available_grams < 1,
+                  image: (
+                    <Spool
+                      material={option.material_code}
+                      colorName={option.color_name}
+                      colorHex={option.color_hex}
+                      size={80}
+                    />
+                  ),
+                }))}
+              />
+            )}
+            <FieldError message={fieldErrors.color_name} />
+            <ChoiceCards
+              legend="Finishing"
+              name="finishing"
+              value={postProcessing}
+              onChange={setPostProcessing}
+              choices={FINISHINGS.map(({ code, note }) => ({
+                value: code,
+                label: FINISHING_LABEL[code],
+                note,
+              }))}
+            />
+            <div className="grid gap-x-4 gap-y-6 sm:grid-cols-[12rem_1fr]">
+              <div className="space-y-2">
+                <Label htmlFor="quantity">Jumlah</Label>
+                <div className="flex h-12 items-center gap-1 rounded-full border border-neutral-300 px-1">
+                  <button
+                    type="button"
+                    onClick={() => changeQuantity(-1)}
+                    aria-label="Kurangi jumlah"
+                    className={stepButton}
+                  >
+                    <Minus className="h-4 w-4" aria-hidden />
+                  </button>
+                  <input
+                    id="quantity"
+                    inputMode="numeric"
+                    value={quantity}
+                    onChange={(event) =>
+                      setQuantity(event.target.value.replace(/\D/g, ""))
+                    }
+                    className="w-full min-w-0 flex-1 rounded-md bg-transparent text-center font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => changeQuantity(1)}
+                    aria-label="Tambah jumlah"
+                    className={stepButton}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+                <FieldError message={fieldErrors.quantity} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="deadline">Dibutuhkan paling lambat (WIB)</Label>
+                <Input
+                  id="deadline"
+                  type="datetime-local"
+                  value={deadlineLocal}
+                  onChange={(event) => setDeadlineLocal(event.target.value)}
+                />
+                <FieldError message={fieldErrors.deadline_local} />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="notes">
+                {isSeller ? "Catatan" : "Catatan untuk penjual"}
+              </Label>
+              <Textarea
+                id="notes"
+                rows={3}
+                maxLength={2000}
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                placeholder="Misalnya bagian mana yang harus rapi. Boleh dikosongkan."
+              />
+              <FieldError message={fieldErrors.notes} />
+            </div>
+          </Section>
+        </div>
+
+        <Panel className="p-2 sm:p-2 lg:sticky lg:top-4">
+          {preview ? (
+            <Model3DViewer
+              url={preview.url}
+              format={preview.format}
+              color={filament?.color_hex}
+              heightClassName="h-64"
+            />
+          ) : (
+            <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-xl bg-neutral-100 text-sm text-neutral-600">
+              <Box className="h-6 w-6" strokeWidth={1.5} aria-hidden />
+              Modelmu muncul di sini
+            </div>
+          )}
+          <div className="p-4">
+            <h2 className="mb-2 font-semibold">Ringkasan pesanan</h2>
+            <dl>
+              <Row label="File">
+                <span className="break-all">
+                  {preview?.name ?? "Belum dipilih"}
+                </span>
+              </Row>
+              <Row label="Bahan">
+                {MATERIAL_LABEL[materialCode]} {colorName}
+              </Row>
+              <Row label="Jumlah">{quantity || "0"} buah</Row>
+              <Row label="Finishing">{FINISHING_LABEL[postProcessing]}</Row>
+              <Row label="Dibutuhkan">
+                {deadlineLocal
+                  ? formatWibDay(wibLocalToUtcDate(deadlineLocal))
+                  : "Belum diisi"}
+              </Row>
+            </dl>
+            {!isSeller && (
+              <div className="mt-4 border-t pt-5">
+                <h2 className="mb-4 font-semibold">Setelah dikirim</h2>
+                <ol className="space-y-4">
+                  {NEXT_STEPS.map(({ icon: Icon, title, text }) => (
+                    <li key={title} className="flex gap-3">
+                      <Icon
+                        className="mt-0.5 h-[18px] w-[18px] shrink-0"
+                        strokeWidth={1.5}
+                        aria-hidden
+                      />
+                      <div>
+                        <p className="text-sm font-medium">{title}</p>
+                        <p className="text-xs text-ink-soft">{text}</p>
+                      </div>
+                    </li>
                   ))}
-                </SelectContent>
-              </Select>
-              {fieldErrors.material_code && (
-                <p className="text-xs text-red-600">
-                  {fieldErrors.material_code}
+                </ol>
+              </div>
+            )}
+            <div className="mt-5 space-y-3">
+              <FormError message={submitError} />
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={cn(pillPrimary, "min-h-12 w-full")}
+              >
+                {isSubmitting && (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                )}
+                {isSubmitting
+                  ? "Mengirim"
+                  : isSeller
+                    ? "Simpan pesanan"
+                    : "Kirim pesanan"}
+              </button>
+              {!isSeller && (
+                <p className="text-center text-xs text-ink-soft">
+                  Belum ada biaya sampai kamu menyetujui harganya
                 </p>
               )}
             </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="color">Warna</Label>
-              {availableColors.length > 0 ? (
-                <Select
-                  value={colorName}
-                  onValueChange={(val) => {
-                    if (val) setColorName(val);
-                  }}
-                >
-                  <SelectTrigger id="color" className="w-full">
-                    <SelectValue>{colorName || "Pilih warna"}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {availableColors.map((f) => (
-                      <SelectItem key={f.id} value={f.color_name}>
-                        {f.color_name} ({f.brand} • sisa {f.available_grams} g)
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <Input
-                  id="color"
-                  value={colorName}
-                  onChange={(e) => setColorName(e.target.value)}
-                  placeholder="Contoh: Putih"
-                />
-              )}
-              {fieldErrors.color_name && (
-                <p className="text-xs text-red-600">{fieldErrors.color_name}</p>
-              )}
-            </div>
           </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="quantity">Jumlah (pcs)</Label>
-              <Input
-                id="quantity"
-                type="number"
-                min={1}
-                max={500}
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-              />
-              {fieldErrors.quantity && (
-                <p className="text-xs text-red-600">{fieldErrors.quantity}</p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="post-processing">Post-Processing</Label>
-              <Select
-                value={postProcessing}
-                onValueChange={(val) => {
-                  if (val) setPostProcessing(val);
-                }}
-              >
-                <SelectTrigger id="post-processing" className="w-full">
-                  <SelectValue>
-                    {POST_PROCESSING_LABELS[postProcessing] ?? postProcessing}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(POST_PROCESSING_LABELS).map(([k, label]) => (
-                    <SelectItem key={k} value={k}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="deadline">Deadline Selesai (Waktu WIB)</Label>
-            <Input
-              id="deadline"
-              type="datetime-local"
-              value={deadlineLocal}
-              onChange={(e) => setDeadlineLocal(e.target.value)}
-            />
-            {fieldErrors.deadline_local && (
-              <p className="text-xs text-red-600">
-                {fieldErrors.deadline_local}
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="notes">Catatan Tambahan (Opsional)</Label>
-            <Textarea
-              id="notes"
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Contoh: Mohon permukaan rapi tanpa stringing, toleransi lubang 0.2 mm."
-            />
-            {fieldErrors.notes && (
-              <p className="text-xs text-red-600">{fieldErrors.notes}</p>
-            )}
-          </div>
-
-          {submitError && (
-            <div
-              className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-              role="alert"
-            >
-              {submitError}
-            </div>
-          )}
-
-          <div className="flex justify-end gap-3 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.push("/")}
-              disabled={isSubmitting}
-            >
-              Batal
-            </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              {isSubmitting ? "Menyimpan..." : "Simpan Pesanan"}
-            </Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
+        </Panel>
+      </div>
+    </form>
   );
 }

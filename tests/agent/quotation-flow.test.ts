@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { resolveModel } from "@/lib/agent/config";
 import { runAgent } from "@/lib/agent/orchestrator";
 import { approveQuotationTx } from "@/lib/critical-actions/approve-quotation";
+import { schedulePaidOrder } from "@/lib/critical-actions/schedule-order";
 import { db } from "@/lib/db";
 import { resetDemoData } from "@/lib/demo/seed-data";
 import { AppError } from "@/lib/errors";
@@ -94,7 +95,19 @@ describe("Agent error handling & quotation approval flow", () => {
         note: "Tes integrasi",
       });
       expect(approved.status).toBe("SENT_READY");
-      expect(approved.order_status).toBe("CONFIRMED");
+      expect(approved.order_status).toBe("AWAITING_PAYMENT");
+
+      // Slot baru terkunci setelah pembayaran masuk.
+      expect(
+        await db.machineSchedule.count({
+          where: { quotation_id: quotationB.id },
+        })
+      ).toBe(0);
+      await db.order.update({
+        where: { id: quotationB.order_id },
+        data: { status: "CONFIRMED" },
+      });
+      await schedulePaidOrder(quotationB.order_id);
 
       // Create a second order/run/quotation on the exact same printer and overlapping window
       const orderC = await db.order.findFirstOrThrow({
@@ -104,7 +117,7 @@ describe("Agent error handling & quotation approval flow", () => {
         data: {
           order_id: orderC.id,
           status: "AWAITING_APPROVAL",
-          model_name: "gemini-2.0-flash",
+          model_name: "gemini-3.8-flash",
         },
       });
       const conflictQuotation = await db.quotation.create({
@@ -123,6 +136,10 @@ describe("Agent error handling & quotation approval flow", () => {
           proposed_end: quotationB.proposed_end,
           hpp_idr: 15000,
           rounded_price_idr: 25000,
+          max_filament_grams: 23,
+          max_print_minutes: 69,
+          price_ceiling_idr: 29000,
+          max_price_idr: 29000,
           margin_percent: 40,
           reasoning_summary: "Quotation uji konflik slot jadwal mesin cetak.",
         },

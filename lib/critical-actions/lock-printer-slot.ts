@@ -1,4 +1,4 @@
-import { Prisma, type Quotation } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 
 function isExclusionViolation(err: unknown): boolean {
@@ -21,28 +21,15 @@ function isExclusionViolation(err: unknown): boolean {
   return false;
 }
 
-export async function lockPrinterSlot(
-  tx: Prisma.TransactionClient,
-  quotation: Quotation
-) {
-  if (
-    !quotation.printer_id ||
-    !quotation.proposed_start ||
-    !quotation.proposed_end
-  ) {
-    throw new AppError(
-      ERROR_CODES.VALIDATION_ERROR,
-      "Printer dan rentang waktu jadwal harus ditentukan sebelum menyetujui quotation.",
-      400
-    );
-  }
+type Slot = { printer_id: string; start: Date; end: Date };
 
+export async function assertSlotFree(tx: Prisma.TransactionClient, slot: Slot) {
   const conflicting = await tx.machineSchedule.findFirst({
     where: {
-      printer_id: quotation.printer_id,
+      printer_id: slot.printer_id,
       status: { not: "CANCELLED" },
-      starts_at: { lt: quotation.proposed_end },
-      ends_at: { gt: quotation.proposed_start },
+      starts_at: { lt: slot.end },
+      ends_at: { gt: slot.start },
     },
     include: { printer: true },
   });
@@ -55,15 +42,26 @@ export async function lockPrinterSlot(
       { conflicting_schedule_id: conflicting.id }
     );
   }
+}
 
+export async function lockPrinterSlot(
+  tx: Prisma.TransactionClient,
+  slot: Slot,
+  data: {
+    order_id: string;
+    quotation_id: string;
+    filament_id: string;
+    reserved_grams: number;
+  }
+) {
+  await assertSlotFree(tx, slot);
   try {
     return await tx.machineSchedule.create({
       data: {
-        printer_id: quotation.printer_id,
-        order_id: quotation.order_id,
-        quotation_id: quotation.id,
-        starts_at: quotation.proposed_start,
-        ends_at: quotation.proposed_end,
+        ...data,
+        printer_id: slot.printer_id,
+        starts_at: slot.start,
+        ends_at: slot.end,
         status: "RESERVED",
       },
     });

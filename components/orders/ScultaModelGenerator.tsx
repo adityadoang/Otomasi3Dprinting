@@ -9,7 +9,7 @@ import {
   ImagePlus,
   Loader2,
   RefreshCw,
-  Sparkles,
+  Box,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -25,8 +25,8 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { getActiveLlmOverride } from "@/lib/client/llm-storage";
+import { shrinkImage } from "@/lib/client/upload-model";
 import { cn } from "@/lib/utils";
-import { Model3DViewer } from "./Model3DViewer";
 
 export type GeneratedModelInfo = {
   file_id: string;
@@ -52,9 +52,9 @@ export type GeneratedModelInfo = {
 type EngineSelection = "auto" | "neural" | "sculta";
 
 const ENGINE_LABELS: Record<EngineSelection, string> = {
-  auto: "Otomatis (Foto → Hunyuan3D, Teks → Sculta CAD)",
-  neural: "Hunyuan3D Neural (Foto → 3D Mirip Asli)",
-  sculta: "Sculta CAD (Part Teknik & Presisi mm)",
+  auto: "Pilih otomatis",
+  neural: "Dari foto, mirip aslinya (Hunyuan3D)",
+  sculta: "Dari teks, ukuran tepat (Sculta)",
 };
 
 const TARGET_HEIGHT_OPTIONS = ["50", "80", "100", "120"] as const;
@@ -93,7 +93,6 @@ export function ScultaModelGenerator({
   const [refPreviewUrl, setRefPreviewUrl] = useState<string | null>(null);
   const [editablePipe, setEditablePipe] = useState("");
   const [showCode, setShowCode] = useState(false);
-  const [viewMode, setViewMode] = useState<"3d" | "png">("3d");
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRecompiling, setIsRecompiling] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -139,7 +138,7 @@ export function ScultaModelGenerator({
       formData.append("prompt", prompt.trim());
     }
     if (refImage) {
-      formData.append("image", refImage);
+      formData.append("image", await shrinkImage(refImage));
     }
     formData.append("engine", engineMode);
     formData.append("target_height_mm", targetHeightMm);
@@ -182,10 +181,9 @@ export function ScultaModelGenerator({
     try {
       const data = await callGenerateApi({});
       setEditablePipe(data.sculta_pipe ?? "");
-      setViewMode("3d");
       onGenerated(data, prompt.trim());
       toast.success(
-        `Model 3D "${data.original_name}" berhasil dibuat (${data.engine_label ?? "AI 3D"})!`
+        `Model 3D "${data.original_name}" selesai dibuat.`
       );
     } catch (err: unknown) {
       const msg =
@@ -211,7 +209,7 @@ export function ScultaModelGenerator({
       });
       setEditablePipe(data.sculta_pipe ?? "");
       onGenerated(data, prompt.trim());
-      toast.success("Model 3D berhasil dikompilasi ulang!");
+      toast.success("Model dibuat ulang.");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Gagal mengompilasi ulang kode.";
@@ -225,10 +223,10 @@ export function ScultaModelGenerator({
   const showHeightSelector = refImage !== null || engineMode === "neural";
 
   return (
-    <div className="space-y-4 rounded-lg border bg-slate-50/70 p-4">
+    <div className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="model-engine">Engine Pembuatan 3D</Label>
+          <Label htmlFor="model-engine">Cara membuat model</Label>
           <Select
             value={engineMode}
             onValueChange={(val) => {
@@ -253,7 +251,7 @@ export function ScultaModelGenerator({
         {showHeightSelector && (
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="target-height">
-              Target Tinggi Cetak Model Foto (mm)
+              Tinggi cetakan
             </Label>
             <Select
               value={targetHeightMm}
@@ -277,21 +275,14 @@ export function ScultaModelGenerator({
       </div>
 
       <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label htmlFor="sculta-prompt">
-            Deskripsi Model 3D (Teks Referensi)
-          </Label>
-          <span className="text-[11px] text-muted-foreground">
-            Hybrid: Hunyuan3D + Sculta CAD
-          </span>
-        </div>
+        <Label htmlFor="sculta-prompt">Ceritakan bentuknya</Label>
 
         <Textarea
           id="sculta-prompt"
           rows={3}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Contoh: Figur Minion berdiri (jika unggah foto), atau gantungan kunci 55x22x4 mm bertuliskan PRINT (jika teks)"
+          placeholder="Misalnya gantungan kunci 55 × 22 × 4 mm bertuliskan PRINT"
           className="bg-white"
         />
 
@@ -301,16 +292,16 @@ export function ScultaModelGenerator({
               key={item.label}
               type="button"
               onClick={() => setPrompt(item.text)}
-              className="rounded-full border bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
+              className="rounded-full border bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
             >
-              + {item.label}
+              {item.label}
             </button>
           ))}
         </div>
       </div>
 
       <div className="space-y-1.5">
-        <Label>Gambar Referensi (.png / .jpg / .webp, untuk foto objek → 3D)</Label>
+        <Label>Foto acuan (boleh kosong)</Label>
         <input
           ref={imageInputRef}
           type="file"
@@ -325,17 +316,18 @@ export function ScultaModelGenerator({
         {refImage && refPreviewUrl ? (
           <div className="flex items-center justify-between gap-3 rounded-md border bg-white p-2.5">
             <div className="flex items-center gap-3 overflow-hidden">
+              {/* eslint-disable-next-line @next/next/no-img-element -- URL blob lokal */}
               <img
                 src={refPreviewUrl}
                 alt="Gambar referensi 3D"
                 className="h-14 w-14 shrink-0 rounded border object-cover"
               />
               <div className="min-w-0">
-                <div className="truncate text-xs font-medium text-slate-800">
+                <div className="truncate text-xs font-medium text-neutral-800">
                   {refImage.name}
                 </div>
                 <div className="text-[11px] text-muted-foreground">
-                  {(refImage.size / 1024).toFixed(1)} KB • Akan direkonstruksi mirip foto
+                  {(refImage.size / 1024).toFixed(1)} KB
                 </div>
               </div>
             </div>
@@ -357,8 +349,8 @@ export function ScultaModelGenerator({
             onClick={() => imageInputRef.current?.click()}
             className="w-full justify-center gap-2 border-dashed bg-white"
           >
-            <ImagePlus className="h-4 w-4 text-slate-500" />
-            <span>Pilih Gambar Referensi (Foto Karakter / Produk / Sketsa)</span>
+            <ImagePlus className="h-4 w-4 text-neutral-500" />
+            <span>Pilih foto .png, .jpg, atau .webp</span>
           </Button>
         )}
       </div>
@@ -368,21 +360,21 @@ export function ScultaModelGenerator({
           type="button"
           onClick={handleGenerate}
           disabled={isGenerating || isRecompiling}
-          className="gap-2 bg-sky-600 text-white hover:bg-sky-700"
+          className="gap-2"
         >
           {isGenerating ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
-            <Sparkles className="h-4 w-4" />
+            <Box className="h-4 w-4" />
           )}
           <span>
             {isGenerating
               ? refImage && engineMode !== "sculta"
-                ? "Merekonstruksi 3D dari Foto (±20–60 dtk)..."
-                : "AI Sedang Mendesain 3D..."
+                ? "Membuat model dari foto, sekitar satu menit"
+                : "Membuat model"
               : generated
-                ? "Generate Ulang Model 3D"
-                : "Generate Model 3D"}
+                ? "Buat ulang model"
+                : "Buat model 3D"}
           </span>
         </Button>
 
@@ -396,7 +388,7 @@ export function ScultaModelGenerator({
               setEditablePipe("");
             }}
           >
-            Reset Model
+            Hapus model
           </Button>
         )}
       </div>
@@ -411,7 +403,7 @@ export function ScultaModelGenerator({
       )}
 
       {generated && (
-        <div className="space-y-3 rounded-lg border border-emerald-200 bg-white p-3.5">
+        <div className="space-y-3 rounded-xl bg-neutral-100 p-4">
           {generated.fallback_notice && (
             <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -422,17 +414,17 @@ export function ScultaModelGenerator({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-              <span className="font-mono text-xs font-semibold text-slate-900">
+              <span className="font-mono text-xs font-semibold text-neutral-900">
                 {generated.original_name}
               </span>
               {generated.engine_label && (
-                <Badge className="bg-sky-600 text-[10px] text-white">
+                <Badge className="bg-neutral-900 text-[10px] text-white">
                   {generated.engine_label}
                 </Badge>
               )}
               {generated.geometry_metadata.is_watertight && (
                 <Badge className="bg-emerald-600 text-[10px] text-white">
-                  Watertight STL
+                  Mesh tertutup rapat
                 </Badge>
               )}
             </div>
@@ -446,50 +438,11 @@ export function ScultaModelGenerator({
               )}
             >
               <Download className="h-3 w-3" />
-              <span>Unduh .STL</span>
+              <span>Unduh STL</span>
             </a>
           </div>
 
-          <div className="space-y-2">
-            {generated.preview_image_url && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={viewMode === "3d" ? "default" : "outline"}
-                  onClick={() => setViewMode("3d")}
-                >
-                  3D Interaktif (Putar 360°)
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={viewMode === "png" ? "default" : "outline"}
-                  onClick={() => setViewMode("png")}
-                >
-                  Pratinjau 4-Sudut (PNG)
-                </Button>
-              </div>
-            )}
-
-            {viewMode === "3d" || !generated.preview_image_url ? (
-              <Model3DViewer
-                url={generated.glb_url || generated.stl_url}
-                format={generated.glb_url ? "glb" : "stl"}
-                heightClassName="h-72"
-              />
-            ) : (
-              <div className="overflow-hidden rounded-md border bg-slate-100">
-                <img
-                  src={generated.preview_image_url}
-                  alt="Pratinjau 4-sudut model 3D hasil Sculta"
-                  className="h-auto w-full object-contain"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 rounded-md bg-slate-50 p-2.5 text-xs">
+          <div className="grid grid-cols-3 gap-2 text-xs">
             <div>
               <span className="text-muted-foreground">Volume:</span>{" "}
               <strong className="font-mono">
@@ -519,13 +472,13 @@ export function ScultaModelGenerator({
               <button
                 type="button"
                 onClick={() => setShowCode((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-900 hover:underline"
               >
                 <Code2 className="h-3.5 w-3.5" />
                 <span>
                   {showCode
-                    ? "Sembunyikan Skrip Sculta-Pipe"
-                    : "Lihat / Edit Skrip Sculta-Pipe"}
+                    ? "Sembunyikan kode"
+                    : "Lihat atau ubah kodenya"}
                 </span>
               </button>
 
@@ -551,7 +504,7 @@ export function ScultaModelGenerator({
                       ) : (
                         <RefreshCw className="h-3 w-3" />
                       )}
-                      <span>Kompilasi Ulang STL</span>
+                      <span>Buat ulang dari kode</span>
                     </Button>
                   </div>
                 </div>

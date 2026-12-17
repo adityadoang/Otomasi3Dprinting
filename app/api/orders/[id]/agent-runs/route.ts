@@ -1,11 +1,15 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
+import { runAgent } from "@/lib/agent/orchestrator";
 import { startOrderAgentRun } from "@/lib/agent/start-order-agent";
+import { requireSeller } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
-import { checkAgentRunRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
+// Agen berjalan lewat after(), jadi durasinya ikut dihitung di sini.
+export const maxDuration = 300;
 
 const uuidSchema = z.string().uuid();
 const startRunBodySchema = z
@@ -19,14 +23,13 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const forwardedFor = request.headers.get("x-forwarded-for");
-    const ip = forwardedFor?.split(",")[0]?.trim() || "local";
-    const rateCheck = checkAgentRunRateLimit(ip);
+    const user = await requireSeller();
+    const rateCheck = checkRateLimit(`agent:${user.id}`);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
           error: {
-            code: ERROR_CODES.VALIDATION_ERROR,
+            code: ERROR_CODES.RATE_LIMITED,
             message: `Terlalu banyak permintaan menjalankan agen. Coba lagi dalam ${rateCheck.retryAfterSeconds} detik.`,
           },
         },
@@ -87,6 +90,7 @@ export async function POST(
     }
 
     const result = await startOrderAgentRun(id, llmOverride);
+    after(() => runAgent({ runId: result.run_id, orderId: id, llmOverride }));
     return NextResponse.json(result, { status: 202 });
   } catch (err: unknown) {
     const { body, status } = toErrorResponse(err);

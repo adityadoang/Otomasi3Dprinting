@@ -1,5 +1,6 @@
-import type { MaterialCode, PostProcessing } from "@prisma/client";
+import type { MaterialCode, PostProcessing, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { createWithNextCode } from "@/lib/document-code";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 
 export type CreateOrderInput = {
@@ -13,25 +14,21 @@ export type CreateOrderInput = {
   notes?: string | null;
 };
 
-async function generateOrderCode(): Promise<string> {
-  const year = new Date().getUTCFullYear();
-  const prefix = `ORD-${year}-`;
+async function latestOrderCode(prefix: string): Promise<string | undefined> {
   const latest = await db.order.findFirst({
     where: { order_code: { startsWith: prefix } },
     orderBy: { order_code: "desc" },
     select: { order_code: true },
   });
+  return latest?.order_code;
+}
 
-  let nextNumber = 1;
-  if (latest) {
-    const suffix = latest.order_code.slice(prefix.length);
-    const parsed = Number.parseInt(suffix, 10);
-    if (Number.isInteger(parsed) && parsed > 0) {
-      nextNumber = parsed + 1;
-    }
-  }
-
-  return `${prefix}${String(nextNumber).padStart(4, "0")}`;
+function createWithFreshCode(
+  data: Omit<Prisma.OrderUncheckedCreateInput, "order_code">
+) {
+  return createWithNextCode("ORD", latestOrderCode, (order_code) =>
+    db.order.create({ data: { ...data, order_code } })
+  );
 }
 
 export async function createOrder(input: CreateOrderInput) {
@@ -68,20 +65,24 @@ export async function createOrder(input: CreateOrderInput) {
     );
   }
 
-  const orderCode = await generateOrderCode();
-  const created = await db.order.create({
-    data: {
-      order_code: orderCode,
-      customer_id: input.customer_id,
-      model_file_id: input.model_file_id ?? null,
-      material_code: input.material_code as MaterialCode,
-      color_name: input.color_name,
-      quantity: input.quantity,
-      post_processing: input.post_processing as PostProcessing,
-      deadline: deadlineDate,
-      notes: input.notes ?? null,
-      status: "DRAFT",
-    },
+  if (deadlineDate <= new Date()) {
+    throw new AppError(
+      ERROR_CODES.VALIDATION_ERROR,
+      "Tanggal yang diminta sudah lewat.",
+      400
+    );
+  }
+
+  const created = await createWithFreshCode({
+    customer_id: input.customer_id,
+    model_file_id: input.model_file_id ?? null,
+    material_code: input.material_code as MaterialCode,
+    color_name: input.color_name,
+    quantity: input.quantity,
+    post_processing: input.post_processing as PostProcessing,
+    deadline: deadlineDate,
+    notes: input.notes ?? null,
+    status: "DRAFT",
   });
 
   return {

@@ -10,6 +10,8 @@ export type PricingSettings = {
   failure_buffer_percent: number;
   price_rounding_idr: number;
   default_margin_percent: number;
+  /** Cadangan berat dan waktu untuk harga maksimal. */
+  price_reserve_percent: number;
 };
 
 export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
@@ -18,6 +20,7 @@ export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
   failure_buffer_percent: 5,
   price_rounding_idr: 500,
   default_margin_percent: 40,
+  price_reserve_percent: 15,
 };
 
 export const POST_PROCESSING_LABOR_IDR: Record<PostProcessingType, number> = {

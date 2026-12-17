@@ -2,16 +2,13 @@
 
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { Button } from "@/components/ui/button";
 
 export function ToolCallBlock({
   label,
   data,
-  tone = "success",
 }: {
   label: string;
   data: unknown;
-  tone?: "success" | "error";
 }) {
   const [copied, setCopied] = useState(false);
   const json = JSON.stringify(data, null, 2);
@@ -22,37 +19,22 @@ export function ToolCallBlock({
     setTimeout(() => setCopied(false), 1500);
   }
 
+  const Icon = copied ? Check : Copy;
   return (
     <div className="mt-2">
       <div className="flex items-center justify-between">
-        <span
-          className={`text-xs font-medium ${
-            tone === "error" ? "text-red-600" : "text-muted-foreground"
-          }`}
-        >
-          {label}
-        </span>
-        <Button
+        <span className="font-medium">{label}</span>
+        <button
           type="button"
-          variant="ghost"
-          size="xs"
           onClick={handleCopy}
-          className="h-6 gap-1 px-2 text-xs"
+          aria-label={`Salin ${label.toLowerCase()}`}
+          className="flex h-8 items-center gap-1 rounded-full px-2 text-ink-soft hover:text-ink"
         >
-          {copied ? (
-            <>
-              <Check className="h-3 w-3 text-emerald-600" />
-              <span>Tersalin</span>
-            </>
-          ) : (
-            <>
-              <Copy className="h-3 w-3" />
-              <span>Salin</span>
-            </>
-          )}
-        </Button>
+          <Icon className="h-3 w-3" aria-hidden />
+          {copied ? "Tersalin" : "Salin"}
+        </button>
       </div>
-      <pre className="mt-1 max-h-48 overflow-x-auto overflow-y-auto rounded-md border bg-slate-950 p-2.5 font-mono text-xs text-slate-100">
+      <pre className="max-h-48 overflow-auto rounded-xl bg-neutral-100 p-3 font-mono text-xs">
         {json}
       </pre>
     </div>

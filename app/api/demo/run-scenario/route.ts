@@ -1,12 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
+import { runAgent } from "@/lib/agent/orchestrator";
+import { requireSeller } from "@/lib/auth/current-user";
 import { runDemoScenario } from "@/lib/demo/run-demo-scenario";
 import { isDemoModeEnabled } from "@/lib/env";
-import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Agen berjalan lewat after(), jadi durasinya ikut dihitung di sini.
+export const maxDuration = 300;
 
 const runDemoBodySchema = z
   .object({
@@ -28,6 +33,16 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    const user = await requireSeller();
+    const rateCheck = checkRateLimit(`agent:${user.id}`);
+    if (!rateCheck.allowed) {
+      throw new AppError(
+        ERROR_CODES.RATE_LIMITED,
+        `Terlalu banyak permintaan menjalankan agen. Coba lagi dalam ${rateCheck.retryAfterSeconds} detik.`,
+        429
+      );
+    }
+
     let llmOverride: LlmOverride | undefined;
     const rawText = await request.text();
     if (rawText.trim().length > 0) {
@@ -63,6 +78,13 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await runDemoScenario(llmOverride);
+    after(() =>
+      runAgent({
+        runId: result.run_id,
+        orderId: result.order_id,
+        llmOverride,
+      })
+    );
     return NextResponse.json(result, { status: 202 });
   } catch (err: unknown) {
     const { body, status } = toErrorResponse(err);

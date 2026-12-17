@@ -1,36 +1,186 @@
 import type { OrderStatus } from "@prisma/client";
+import { z } from "zod";
+import { isRunAbandoned } from "@/lib/agent/start-order-agent";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { downPaymentOf, paidTotal } from "@/lib/payments/balance";
+import { checkFulfillable } from "@/lib/payments/fulfillment";
+import { explainQuote } from "@/lib/quotations/compute-quote";
+import { printProgress } from "@/lib/utils/progress";
+import { addMinutes } from "@/lib/utils/time";
 
-export async function listOrders(statusFilter?: OrderStatus) {
-  const orders = await db.order.findMany({
-    where: statusFilter ? { status: statusFilter } : undefined,
-    include: {
-      customer: { select: { name: true } },
-      quotations: {
-        orderBy: { created_at: "desc" },
-        take: 1,
-        select: { status: true },
-      },
-    },
-    orderBy: { created_at: "desc" },
+export function colorKey(item: { material_code: string; color_name: string }) {
+  return `${item.material_code}|${item.color_name.trim().toLowerCase()}`;
+}
+
+export async function loadColorHex(): Promise<Map<string, string>> {
+  const rows = await db.filament.findMany({
+    select: { material_code: true, color_name: true, color_hex: true },
   });
+  return new Map(rows.map((row) => [colorKey(row), row.color_hex]));
+}
+
+const shapeSchema = z.object({
+  bounding_box_mm: z.object({ x: z.number(), y: z.number(), z: z.number() }),
+  silhouette: z.array(z.number()).optional(),
+});
+
+/** Bentuk model untuk gambar lapisan; null bila modelnya belum terukur. */
+export function modelShape(geometry: unknown) {
+  const parsed = shapeSchema.safeParse(geometry);
+  if (!parsed.success) {
+    return null;
+  }
+  const { bounding_box_mm: box, silhouette } = parsed.data;
+  return {
+    height_ratio: box.z / Math.max(box.x, box.y, 1),
+    silhouette: silhouette ?? [],
+  };
+}
+
+export type ModelShape = ReturnType<typeof modelShape>;
+
+/** customerId diisi untuk pembeli agar hanya pesanannya sendiri yang keluar. */
+export async function listOrders(
+  statusFilter?: OrderStatus,
+  customerId?: string
+) {
+  const [orders, hex] = await Promise.all([
+    db.order.findMany({
+      where: { status: statusFilter, customer_id: customerId },
+      include: {
+        customer: { select: { name: true } },
+        model_file: { select: { original_name: true } },
+        payments: { select: { status: true, kind: true } },
+        quotations: {
+          orderBy: { created_at: "desc" },
+          take: 1,
+          select: {
+            status: true,
+            max_price_idr: true,
+            final_price_idr: true,
+          },
+        },
+      },
+      orderBy: { created_at: "desc" },
+    }),
+    loadColorHex(),
+  ]);
 
   return {
-    items: orders.map((order) => ({
+    items: orders.map((order) => {
+      const quotation = order.quotations[0];
+      const paid = order.payments.filter((p) => p.status === "PAID");
+      // Pembeli tidak boleh melihat angka yang belum disetujui penjual.
+      const priceVisible =
+        quotation &&
+        quotation.status !== "REJECTED" &&
+        (!customerId || quotation.status === "SENT_READY");
+      return {
       id: order.id,
       order_code: order.order_code,
+      title: order.model_file?.original_name ?? "Model dari deskripsi",
+      color_hex: hex.get(colorKey(order)) ?? null,
+      price_idr: priceVisible
+        ? (quotation.final_price_idr ?? quotation.max_price_idr)
+        : null,
+      payment:
+        paid.length === 0
+          ? null
+          : paid.length === 1 && paid[0].kind === "DOWN_PAYMENT"
+            ? "DP 50%"
+            : "Lunas",
       customer_name: order.customer.name,
       material_code: order.material_code,
       color_name: order.color_name,
       quantity: order.quantity,
       deadline: order.deadline.toISOString(),
       status: order.status,
-      latest_quotation_status: order.quotations[0]?.status ?? null,
-    })),
+      };
+    }),
     next_cursor: null,
   };
 }
+
+const BUYER_ACTION: Partial<Record<OrderStatus, string>> = {
+  AWAITING_PAYMENT: "Bayar",
+};
+
+export async function listBuyerOrders(customerId: string) {
+  const [orders, hex] = await Promise.all([db.order.findMany({
+    where: { customer_id: customerId },
+    include: {
+      model_file: {
+        select: { original_name: true, geometry_metadata: true },
+      },
+      schedules: { where: { status: { not: "CANCELLED" } } },
+      payments: { select: { status: true, amount_idr: true } },
+      refund: { select: { status: true, amount_idr: true } },
+      quotations: {
+        where: { status: "SENT_READY" },
+        select: {
+          max_price_idr: true,
+          final_price_idr: true,
+          print_minutes_total: true,
+          max_print_minutes: true,
+        },
+      },
+    },
+    orderBy: { created_at: "desc" },
+  }), loadColorHex()]);
+
+  const cards = orders.map((order) => {
+    const bill = order.quotations[0];
+    const owes =
+      bill?.final_price_idr != null &&
+      bill.final_price_idr > paidTotal(order.payments);
+    const schedule = order.schedules[0];
+    const startedAt =
+      order.status === "PRINTING" ? schedule?.actual_start : null;
+    const finishBy =
+      startedAt && bill
+        ? addMinutes(startedAt, bill.max_print_minutes)
+        : order.status === "CONFIRMED"
+          ? schedule?.ends_at
+          : null;
+    return {
+      id: order.id,
+      order_code: order.order_code,
+      color_hex: hex.get(colorKey(order)) ?? null,
+      shape: modelShape(order.model_file?.geometry_metadata),
+      progress:
+        startedAt && bill
+          ? printProgress(startedAt, bill.print_minutes_total)
+          : null,
+      finish_by: finishBy?.toISOString() ?? null,
+      refund_idr:
+        order.refund?.status === "AWAITING_BUYER"
+          ? order.refund.amount_idr
+          : null,
+      balance_idr: owes
+        ? bill.final_price_idr! - paidTotal(order.payments)
+        : null,
+      model_name: order.model_file?.original_name ?? null,
+      material_code: order.material_code,
+      color_name: order.color_name,
+      quantity: order.quantity,
+      deadline: order.deadline.toISOString(),
+      status: order.status,
+      price_idr: bill?.final_price_idr ?? bill?.max_price_idr ?? null,
+      action: owes
+        ? "Bayar sisanya"
+        : order.refund?.status === "AWAITING_BUYER"
+          ? "Periksa kembalian"
+          : (BUYER_ACTION[order.status] ?? null),
+    };
+  });
+  // Yang butuh tindakan pembeli selalu di atas.
+  return cards.sort((a, b) => Number(!a.action) - Number(!b.action));
+}
+
+export type BuyerOrderCard = Awaited<
+  ReturnType<typeof listBuyerOrders>
+>[number];
 
 export async function getOrderDetail(orderId: string) {
   const order = await db.order.findUnique({
@@ -38,6 +188,8 @@ export async function getOrderDetail(orderId: string) {
     include: {
       customer: true,
       model_file: true,
+      payments: { orderBy: { created_at: "asc" } },
+      refund: true,
       quotations: {
         orderBy: { created_at: "desc" },
         include: {
@@ -60,20 +212,26 @@ export async function getOrderDetail(orderId: string) {
     throw new AppError(ERROR_CODES.NOT_FOUND, "Pesanan tidak ditemukan.", 404);
   }
 
-  const activePrinters = await db.printer.findMany({
-    where: {
-      status: "ACTIVE",
-      supported_materials: { has: order.material_code },
-    },
-    orderBy: { name: "asc" },
-    select: {
-      id: true,
-      name: true,
-      brand: true,
-      model: true,
-      build_volume_mm: true,
-    },
-  });
+  const latest = order.quotations[0];
+  const [activePrinters, filaments, breakdown] = await Promise.all([
+    db.printer.findMany({
+      where: {
+        status: "ACTIVE",
+        supported_materials: { has: order.material_code },
+      },
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        name: true,
+        brand: true,
+        model: true,
+        build_volume_mm: true,
+      },
+    }),
+    listFilaments(),
+    latest ? explainQuote(latest, order.post_processing) : null,
+  ]);
+  const filament = filaments.find((f) => colorKey(f) === colorKey(order));
 
   return {
     id: order.id,
@@ -118,6 +276,14 @@ export async function getOrderDetail(orderId: string) {
       proposed_end: q.proposed_end?.toISOString() ?? null,
       hpp_idr: q.hpp_idr,
       rounded_price_idr: q.rounded_price_idr,
+      max_filament_grams: Number(q.max_filament_grams),
+      max_print_minutes: q.max_print_minutes,
+      price_ceiling_idr: q.price_ceiling_idr,
+      max_price_idr: q.max_price_idr,
+      final_filament_grams:
+        q.final_filament_grams === null ? null : Number(q.final_filament_grams),
+      final_print_minutes: q.final_print_minutes,
+      final_price_idr: q.final_price_idr,
       margin_percent: Number(q.margin_percent),
       reasoning_summary: q.reasoning_summary,
       reject_reason: q.reject_reason,
@@ -131,6 +297,8 @@ export async function getOrderDetail(orderId: string) {
             starts_at: q.schedule.starts_at.toISOString(),
             ends_at: q.schedule.ends_at.toISOString(),
             status: q.schedule.status,
+            actual_start: q.schedule.actual_start?.toISOString() ?? null,
+            actual_end: q.schedule.actual_end?.toISOString() ?? null,
           }
         : null,
     })),
@@ -156,8 +324,163 @@ export async function getOrderDetail(orderId: string) {
       })),
     })),
     active_printers: activePrinters,
+    price_breakdown: breakdown,
+    filament: filament
+      ? {
+          brand: filament.brand,
+          color_hex: filament.color_hex,
+          available_grams: filament.available_grams,
+        }
+      : null,
+    paid_idr: paidTotal(order.payments),
+    payments: order.payments
+      .filter((p) => p.status === "PAID")
+      .map((p) => ({
+        id: p.id,
+        kind: p.kind,
+        amount_idr: p.amount_idr,
+        paid_at: p.paid_at?.toISOString() ?? null,
+      })),
+    refund: order.refund
+      ? {
+          status: order.refund.status,
+          amount_idr: order.refund.amount_idr,
+          bank_name: order.refund.bank_name,
+          account_no: order.refund.account_no,
+          holder_name: order.refund.holder_name,
+        }
+      : null,
+    can_restart_agent:
+      order.status === "PROCESSING" && isRunAbandoned(order.agent_runs[0]),
   };
 }
+
+/** Tampilan pembeli: tanpa HPP, margin, alasan agen, maupun data pelanggan lain. */
+export async function getBuyerOrderDetail(orderId: string, customerId: string) {
+  const order = await db.order.findFirst({
+    where: { id: orderId, customer_id: customerId },
+    include: {
+      model_file: true,
+      payments: { orderBy: { created_at: "asc" } },
+      refund: true,
+      quotations: {
+        where: { status: "SENT_READY" },
+        orderBy: { created_at: "desc" },
+        take: 1,
+        include: { printer: { select: { name: true } }, schedule: true },
+      },
+    },
+  });
+
+  if (!order) {
+    throw new AppError(ERROR_CODES.NOT_FOUND, "Pesanan tidak ditemukan.", 404);
+  }
+
+  const hex = await loadColorHex();
+  const bill = order.quotations[0];
+  const schedule = bill?.schedule;
+  const preview =
+    bill && order.status === "AWAITING_PAYMENT"
+      ? await checkFulfillable({
+          ...bill,
+          max_filament_grams: Number(bill.max_filament_grams),
+          deadline: order.deadline,
+        })
+      : null;
+  const finishBy =
+    preview?.finish ??
+    (schedule?.actual_start && bill
+      ? addMinutes(schedule.actual_start, bill.max_print_minutes)
+      : schedule?.ends_at) ??
+    null;
+  const paid = paidTotal(order.payments);
+
+  return {
+    id: order.id,
+    order_code: order.order_code,
+    status: order.status,
+    material_code: order.material_code,
+    color_name: order.color_name,
+    quantity: order.quantity,
+    color_hex: hex.get(colorKey(order)) ?? null,
+    shape: modelShape(order.model_file?.geometry_metadata),
+    progress:
+      order.status === "PRINTING" && schedule?.actual_start
+        ? printProgress(schedule.actual_start, bill.print_minutes_total)
+        : null,
+    post_processing: order.post_processing,
+    deadline: order.deadline.toISOString(),
+    notes: order.notes,
+    created_at: order.created_at.toISOString(),
+    completed_at: order.completed_at?.toISOString() ?? null,
+    model: order.model_file
+      ? {
+          name: order.model_file.original_name,
+          url: order.model_file.storage_path,
+          geometry: order.model_file.geometry_metadata as {
+            bounding_box_mm?: { x: number; y: number; z: number };
+          } | null,
+        }
+      : null,
+    bill: bill
+      ? {
+          max_price_idr: bill.max_price_idr,
+          down_payment_idr: downPaymentOf(bill.max_price_idr),
+          max_filament_grams: Number(bill.max_filament_grams),
+          max_print_minutes: bill.max_print_minutes,
+          final_price_idr: bill.final_price_idr,
+          final_filament_grams:
+            bill.final_filament_grams === null
+              ? null
+              : Number(bill.final_filament_grams),
+          final_print_minutes: bill.final_print_minutes,
+          approved_by: bill.approved_by,
+          approved_at: bill.approved_at?.toISOString() ?? null,
+          printer_name: schedule ? (bill.printer?.name ?? null) : null,
+          started_at: schedule?.actual_start?.toISOString() ?? null,
+          finished_at: schedule?.actual_end?.toISOString() ?? null,
+        }
+      : null,
+    finish_by: finishBy?.toISOString() ?? null,
+    scheduled: Boolean(schedule),
+    payment_problem: preview?.problem ?? null,
+    paid_idr: paid,
+    balance_idr:
+      bill?.final_price_idr != null
+        ? Math.max(0, bill.final_price_idr - paid)
+        : 0,
+    has_open_payment: order.payments.some((p) => p.status === "PENDING"),
+    payments: order.payments
+      .filter((p) => p.status === "PAID")
+      .map((p) => ({
+        id: p.id,
+        kind: p.kind,
+        amount_idr: p.amount_idr,
+        paid_at: p.paid_at?.toISOString() ?? null,
+      })),
+    refund: order.refund
+      ? {
+          status: order.refund.status,
+          amount_idr: order.refund.amount_idr,
+          account_hint: order.refund.account_no?.slice(-4) ?? null,
+          bank_name: order.refund.bank_name,
+          approved_at: order.refund.approved_at?.toISOString() ?? null,
+          sent_at: order.refund.sent_at?.toISOString() ?? null,
+        }
+      : null,
+  };
+}
+
+/** Untuk kotak "cek pesanan": pembeli hanya menemukan pesanannya sendiri. */
+export async function findOrderIdByCode(code: string, customerId?: string) {
+  const order = await db.order.findFirst({
+    where: { order_code: code.trim().toUpperCase(), customer_id: customerId },
+    select: { id: true },
+  });
+  return order?.id ?? null;
+}
+
+export type BuyerOrderDetail = Awaited<ReturnType<typeof getBuyerOrderDetail>>;
 
 export async function getAgentRunDetail(runId: string) {
   const run = await db.agentRun.findUnique({
@@ -231,6 +554,7 @@ export async function getQuotationDetail(quotationId: string) {
     proposed_end: q.proposed_end?.toISOString() ?? null,
     hpp_idr: q.hpp_idr,
     rounded_price_idr: q.rounded_price_idr,
+    max_price_idr: q.max_price_idr,
     margin_percent: Number(q.margin_percent),
     reasoning_summary: q.reasoning_summary,
     created_at: q.created_at.toISOString(),
@@ -238,9 +562,16 @@ export async function getQuotationDetail(quotationId: string) {
 }
 
 export async function listFilaments() {
-  const rows = await db.filament.findMany({
-    orderBy: [{ material_code: "asc" }, { color_name: "asc" }],
-  });
+  const [rows, printers] = await Promise.all([
+    db.filament.findMany({
+      orderBy: [{ material_code: "asc" }, { color_name: "asc" }],
+    }),
+    db.printer.findMany({
+      where: { status: "ACTIVE" },
+      select: { supported_materials: true },
+    }),
+  ]);
+  const printable = new Set(printers.flatMap((p) => p.supported_materials));
 
   return rows.map((f) => ({
     id: f.id,
@@ -256,6 +587,7 @@ export async function listFilaments() {
     ),
     price_per_spool_idr: f.price_per_spool_idr,
     spool_weight_grams: f.spool_weight_grams,
+    printable: printable.has(f.material_code),
   }));
 }
 

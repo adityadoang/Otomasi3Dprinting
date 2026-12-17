@@ -20,7 +20,7 @@ export async function markQuotationSentReady(
   const updatedOrder = await tx.order.update({
     where: { id: orderId },
     data: {
-      status: "CONFIRMED",
+      status: "AWAITING_PAYMENT",
     },
   });
 

@@ -1,13 +1,11 @@
-import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
 import type { Prisma } from "@prisma/client";
 import { streamText } from "ai";
-import { AGENT_CONFIG, resolveModel } from "@/lib/agent/config";
+import { AGENT_CONFIG, resolveModel, resolveTemperature } from "@/lib/agent/config";
 import type { LlmOverride } from "@/lib/agent/llm-override";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import type { GeometryMetadata } from "@/lib/geometry/types";
+import { newStoredName, saveFile } from "@/lib/storage";
 import { compileScultaPipe } from "./engine";
 import {
   extractScultaCode,
@@ -67,33 +65,17 @@ export async function compileAndSaveScultaModel(params: {
   referenceImageUrl?: string | null;
 }): Promise<SavedScultaModel> {
   const compiled = await compileScultaPipe(params.scultaPipe);
-  const id = crypto.randomUUID();
-  const stlFilename = `${id}.stl`;
-  const glbFilename = `${id}.glb`;
-  const previewFilename = `${id}-preview.png`;
-
-  const uploadsDir = path.resolve(process.cwd(), "public", "uploads");
-  await fs.mkdir(uploadsDir, { recursive: true });
-
-  await fs.writeFile(path.join(uploadsDir, stlFilename), compiled.stlBuffer);
-
-  let glbUrl: string | null = null;
-  if (compiled.glbBuffer) {
-    await fs.writeFile(path.join(uploadsDir, glbFilename), compiled.glbBuffer);
-    glbUrl = `/uploads/${glbFilename}`;
-  }
-
-  let previewImageUrl: string | null = null;
-  if (compiled.previewPngBuffer) {
-    await fs.writeFile(
-      path.join(uploadsDir, previewFilename),
-      compiled.previewPngBuffer
-    );
-    previewImageUrl = `/uploads/${previewFilename}`;
-  }
+  const [stlUrl, glbUrl, previewImageUrl] = await Promise.all([
+    saveFile(newStoredName(".stl"), compiled.stlBuffer),
+    compiled.glbBuffer
+      ? saveFile(newStoredName(".glb"), compiled.glbBuffer)
+      : null,
+    compiled.previewPngBuffer
+      ? saveFile(newStoredName(".png", "-preview"), compiled.previewPngBuffer)
+      : null,
+  ]);
 
   const safeName = `${sanitizeFileBase(params.originalName)}.stl`;
-  const stlUrl = `/uploads/${stlFilename}`;
 
   const metadata: ScultaGeneratedMetadata = {
     ...compiled.geometryMetadata,
@@ -186,12 +168,12 @@ export async function generateModelFromReference(params: {
               {
                 type: "image",
                 image: params.imageBuffer,
-                mimeType: params.imageMimeType ?? "image/jpeg",
+                mediaType: params.imageMimeType ?? "image/jpeg",
               },
             ],
           },
         ],
-        temperature: AGENT_CONFIG.temperature,
+        temperature: resolveTemperature(modelConfig.modelName),
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(60_000),
       });
@@ -240,7 +222,7 @@ export async function generateModelFromReference(params: {
         model: modelConfig.model,
         system: SCULTA_PIPE_SYSTEM_PROMPT,
         messages,
-        temperature: AGENT_CONFIG.temperature,
+        temperature: resolveTemperature(modelConfig.modelName),
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(AGENT_CONFIG.scultaTimeoutMs),
       });

@@ -102,11 +102,11 @@ export function LlmSettingsDialog() {
     setFormState((prev) => {
       const defaultModel =
         nextMode === "google"
-          ? "gemini-2.0-flash"
+          ? "gemini-3.8-flash"
           : nextMode === "openai"
             ? "gpt-4o-mini"
             : nextMode === "custom"
-              ? prev.model || "google/gemini-2.0-flash-001"
+              ? prev.model || "google/gemini-3.8-flash"
               : "";
       const defaultBaseUrl =
         nextMode === "custom"
@@ -197,7 +197,7 @@ export function LlmSettingsDialog() {
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-sky-600" />
+              <KeyRound className="h-4 w-4 text-neutral-900" />
               <span>Pengaturan Custom API Key LLM (BYOK)</span>
             </DialogTitle>
             <DialogDescription>
@@ -228,8 +228,8 @@ export function LlmSettingsDialog() {
             </div>
 
             {formState.mode === "env" ? (
-              <div className="rounded-lg border bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
-                <div className="font-semibold text-slate-900">
+              <div className="rounded-lg border bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-700">
+                <div className="font-semibold text-neutral-900">
                   Status Server (.env.local)
                 </div>
                 {serverStatus === null ? (
@@ -354,18 +354,18 @@ export function LlmSettingsDialog() {
                     }
                     placeholder={
                       formState.mode === "google"
-                        ? "gemini-2.0-flash"
+                        ? "gemini-3.8-flash"
                         : formState.mode === "openai"
                           ? "gpt-4o-mini"
-                          : "google/gemini-2.0-flash-001"
+                          : "google/gemini-3.8-flash"
                     }
                   />
                 </div>
               </div>
             )}
 
-            <div className="flex items-start gap-2 rounded-md border border-sky-200 bg-sky-50 p-2.5 text-[11px] leading-relaxed text-sky-900">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+            <div className="flex items-start gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-2.5 text-[11px] leading-relaxed text-neutral-900">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-neutral-900" />
               <span>
                 API key custom disimpan hanya di <code>localStorage</code> browser Anda, dikirim ke server hanya saat menjalankan agen, dan tidak pernah disimpan ke database.
               </span>

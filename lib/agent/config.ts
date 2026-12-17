@@ -1,6 +1,7 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
-import type { LanguageModelV1 } from "ai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import type { LanguageModel } from "ai";
 import type { LlmOverride, LlmProvider } from "./llm-override";
 
 export const AGENT_CONFIG = {
@@ -10,13 +11,21 @@ export const AGENT_CONFIG = {
   scultaTimeoutMs: 120_000,
 } as const;
 
-const DEFAULT_GOOGLE_MODEL = "gemini-2.0-flash";
+/** Batas waktu satu run agen; di atas ini run RUNNING dianggap terputus. */
+export const STALE_RUN_MS = 6 * 60_000;
+
+/** Google menyarankan temperature bawaan (1.0) untuk keluarga Gemini 3. */
+export function resolveTemperature(modelName: string): number | undefined {
+  return /gemini-3/.test(modelName) ? undefined : AGENT_CONFIG.temperature;
+}
+
+export const DEFAULT_GOOGLE_MODEL = "gemini-3.8-flash";
 const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
 
 export type ResolvedModelConfig = {
   provider: LlmProvider;
   modelName: string;
-  model: LanguageModelV1;
+  model: LanguageModel;
 };
 
 export type ServerLlmStatus = {
@@ -54,11 +63,10 @@ export function resolveModel(override?: LlmOverride): ResolvedModelConfig {
     }
 
     const modelName = override.model?.trim() || DEFAULT_OPENAI_MODEL;
-    const client = createOpenAI({
+    const client = createOpenAICompatible({
       name: "custom-llm",
       apiKey: override.apiKey,
-      baseURL: override.baseUrl,
-      compatibility: "compatible",
+      baseURL: override.baseUrl ?? "",
     });
     return {
       provider: "custom",
@@ -72,11 +80,10 @@ export function resolveModel(override?: LlmOverride): ResolvedModelConfig {
   const customModel = process.env.CUSTOM_LLM_MODEL?.trim();
 
   if (customBaseUrl && customApiKey && customModel) {
-    const client = createOpenAI({
+    const client = createOpenAICompatible({
       name: "custom-llm",
       apiKey: customApiKey,
       baseURL: customBaseUrl,
-      compatibility: "compatible",
     });
     return {
       provider: "custom",

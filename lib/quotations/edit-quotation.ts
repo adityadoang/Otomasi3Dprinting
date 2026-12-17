@@ -2,10 +2,11 @@ import { Prisma } from "@prisma/client";
 import { appendNextCheckpointLog } from "@/lib/agent/logger";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { formatIdr } from "@/lib/utils/money";
 import { addMinutes } from "@/lib/utils/time";
 
 export type EditQuotationInput = {
-  rounded_price_idr?: number;
+  max_price_idr?: number;
   printer_id?: string;
   proposed_start?: string;
 };
@@ -42,9 +43,16 @@ export async function editPendingQuotation(
         ? new Date(input.proposed_start)
         : existing.proposed_start;
       const nextEnd = nextStart
-        ? addMinutes(nextStart, existing.print_minutes_total)
+        ? addMinutes(nextStart, existing.max_print_minutes)
         : null;
-      const nextPrice = input.rounded_price_idr ?? existing.rounded_price_idr;
+      const nextPrice = input.max_price_idr ?? existing.max_price_idr;
+      if (nextPrice > existing.price_ceiling_idr) {
+        throw new AppError(
+          ERROR_CODES.VALIDATION_ERROR,
+          `Harga maksimal tidak boleh melewati hitungan agen, ${formatIdr(existing.price_ceiling_idr)}.`,
+          400
+        );
+      }
 
       if (nextPrinterId) {
         const printer = await tx.printer.findUnique({
@@ -89,11 +97,11 @@ export async function editPendingQuotation(
 
       const changes: string[] = [];
       if (
-        input.rounded_price_idr !== undefined &&
-        input.rounded_price_idr !== existing.rounded_price_idr
+        input.max_price_idr !== undefined &&
+        input.max_price_idr !== existing.max_price_idr
       ) {
         changes.push(
-          `rounded_price_idr: ${existing.rounded_price_idr} -> ${input.rounded_price_idr}`
+          `max_price_idr: ${existing.max_price_idr} -> ${input.max_price_idr}`
         );
       }
       if (
@@ -112,7 +120,7 @@ export async function editPendingQuotation(
       const updated = await tx.quotation.update({
         where: { id: quotationId },
         data: {
-          rounded_price_idr: nextPrice,
+          max_price_idr: nextPrice,
           printer_id: nextPrinterId,
           proposed_start: nextStart,
           proposed_end: nextEnd,
@@ -125,7 +133,7 @@ export async function editPendingQuotation(
       if (changes.length > 0) {
         await appendNextCheckpointLog(
           existing.agent_run_id,
-          `Draf quotation diperbarui sebelum persetujuan: ${changes.join("; ")}`,
+          `Penawaran diubah penjual: ${changes.join("; ")}`,
           undefined,
           tx
         );
@@ -146,6 +154,7 @@ export async function editPendingQuotation(
         proposed_end: updated.proposed_end?.toISOString() ?? null,
         hpp_idr: updated.hpp_idr,
         rounded_price_idr: updated.rounded_price_idr,
+        max_price_idr: updated.max_price_idr,
         margin_percent: Number(updated.margin_percent),
         reasoning_summary: updated.reasoning_summary,
         created_at: updated.created_at.toISOString(),

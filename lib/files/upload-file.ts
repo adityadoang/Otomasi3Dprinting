@@ -1,9 +1,7 @@
-import crypto from "node:crypto";
-import fs from "node:fs/promises";
 import path from "node:path";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { UnsupportedFormatError } from "@/lib/errors";
+import { AppError, ERROR_CODES, UnsupportedFormatError } from "@/lib/errors";
 import {
   computeBoundingBoxMm,
   computeVolumeCm3,
@@ -11,33 +9,78 @@ import {
 } from "@/lib/geometry/mesh-metrics";
 import { parseObj } from "@/lib/geometry/obj-parser";
 import { parseStl } from "@/lib/geometry/stl-parser";
+import { computeSilhouette } from "@/lib/geometry/silhouette";
 import type { GeometryMetadata } from "@/lib/geometry/types";
+import { newStoredName, readFileByName, saveFile, toStoredUrl } from "@/lib/storage";
+import { MAX_UPLOAD_BYTES } from "./limits";
 
-export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
-
-export async function saveUploadedModelFile(file: File) {
-  if (file.size <= 0) {
-    throw new UnsupportedFormatError("File model kosong.");
-  }
-
-  if (file.size > MAX_UPLOAD_BYTES) {
-    throw new UnsupportedFormatError(
-      "Ukuran file melebihi batas maksimum 20 MB."
-    );
-  }
-
-  const ext = path.extname(file.name).toLowerCase();
+function resolveModelExt(filename: string): ".stl" | ".obj" {
+  const ext = path.extname(filename).toLowerCase();
   if (ext !== ".stl" && ext !== ".obj") {
     throw new UnsupportedFormatError(
       "Format file tidak didukung. Gunakan file .stl atau .obj."
     );
   }
+  return ext;
+}
 
-  const arrayBuffer = await file.arrayBuffer();
+function assertSize(size: number) {
+  if (size <= 0) {
+    throw new UnsupportedFormatError("File model kosong.");
+  }
+  if (size > MAX_UPLOAD_BYTES) {
+    throw new UnsupportedFormatError(
+      "Ukuran file melebihi batas maksimum 20 MB."
+    );
+  }
+}
+
+export async function saveUploadedModelFile(file: File) {
+  assertSize(file.size);
+  const ext = resolveModelExt(file.name);
+  const data = Buffer.from(await file.arrayBuffer());
+  const geometry = measureModel(data, ext);
+  const storagePath = await saveFile(newStoredName(ext), data);
+  return createModelFile(file.name, storagePath, data.byteLength, geometry);
+}
+
+/** Mencatat model yang sudah diunggah browser langsung ke Vercel Blob. */
+export async function registerStoredModelFile(
+  storedName: string,
+  originalName: string
+) {
+  const ext = resolveModelExt(storedName);
+  const data = await readFileByName(storedName);
+  if (!data) {
+    throw new AppError(
+      ERROR_CODES.NOT_FOUND,
+      "File yang diunggah tidak ditemukan di penyimpanan.",
+      404
+    );
+  }
+  assertSize(data.byteLength);
+  const geometry = measureModel(data, ext);
+  return createModelFile(
+    originalName,
+    toStoredUrl(storedName),
+    data.byteLength,
+    geometry
+  );
+}
+
+export function measureModel(
+  data: Buffer,
+  ext: ".stl" | ".obj"
+): GeometryMetadata {
   const mesh =
     ext === ".obj"
-      ? parseObj(new TextDecoder("utf-8", { fatal: false }).decode(arrayBuffer))
-      : parseStl(arrayBuffer);
+      ? parseObj(data.toString("utf8"))
+      : parseStl(
+          data.buffer.slice(
+            data.byteOffset,
+            data.byteOffset + data.byteLength
+          ) as ArrayBuffer
+        );
 
   const volumeCm3 = computeVolumeCm3(mesh);
   const boundingBoxMm = computeBoundingBoxMm(mesh);
@@ -46,30 +89,30 @@ export async function saveUploadedModelFile(file: File) {
     ? []
     : ["Mesh tidak watertight; estimasi volume mungkin memiliki deviasi."];
 
-  const metadata: GeometryMetadata = {
+  return {
     format: mesh.format,
     triangle_count: mesh.triangleCount,
     bounding_box_mm: boundingBoxMm,
     volume_cm3: volumeCm3,
     is_watertight: watertight,
     warnings,
+    silhouette: computeSilhouette(mesh),
   };
+}
 
-  const storedName = `${crypto.randomUUID()}${ext}`;
-  const uploadsDir = path.resolve(process.cwd(), "public", "uploads");
-  await fs.mkdir(uploadsDir, { recursive: true });
-  await fs.writeFile(
-    path.join(uploadsDir, storedName),
-    Buffer.from(arrayBuffer)
-  );
-
+async function createModelFile(
+  originalName: string,
+  storagePath: string,
+  sizeBytes: number,
+  geometry: GeometryMetadata
+) {
   const created = await db.modelFile.create({
     data: {
-      original_name: file.name,
-      storage_path: `/uploads/${storedName}`,
-      file_format: mesh.format,
-      size_bytes: file.size,
-      geometry_metadata: metadata as unknown as Prisma.InputJsonValue,
+      original_name: originalName,
+      storage_path: storagePath,
+      file_format: geometry.format,
+      size_bytes: sizeBytes,
+      geometry_metadata: geometry as unknown as Prisma.InputJsonValue,
     },
   });
 

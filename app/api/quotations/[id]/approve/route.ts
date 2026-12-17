@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { approveQuotationTx } from "@/lib/critical-actions/approve-quotation";
+import { requireSeller } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
 
 const uuidSchema = z.string().uuid();
 
 const approveSchema = z.object({
-  approved_by: z.string().trim().min(1, "Nama pemilik wajib diisi.").max(100),
   note: z.string().trim().max(500).optional(),
 });
 
@@ -15,6 +15,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await requireSeller();
     const { id } = await context.params;
     if (!uuidSchema.safeParse(id).success) {
       return NextResponse.json(
@@ -43,7 +44,10 @@ export async function POST(
       );
     }
 
-    const result = await approveQuotationTx(id, parsed.data);
+    const result = await approveQuotationTx(id, {
+      approved_by: user.name,
+      note: parsed.data.note,
+    });
     return NextResponse.json(result);
   } catch (err: unknown) {
     const { body, status } = toErrorResponse(err);

@@ -9,6 +9,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Beberapa tes mereset database yang sama.
+    fileParallelism: false,
     include: ["tests/**/*.test.ts"],
   },
   resolve: {

@@ -2,9 +2,9 @@ import { Prisma } from "@prisma/client";
 import { appendNextCheckpointLog } from "@/lib/agent/logger";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
-import { lockPrinterSlot } from "./lock-printer-slot";
+import { assertSlotFree } from "./lock-printer-slot";
 import { markQuotationSentReady } from "./mark-quotation-sent-ready";
-import { reserveFilamentStock } from "./reserve-filament-stock";
+import { assertStockAvailable } from "./reserve-filament-stock";
 
 export async function approveQuotationTx(
   quotationId: string,
@@ -41,8 +41,29 @@ export async function approveQuotationTx(
         );
       }
 
-      const schedule = await lockPrinterSlot(tx, quotation);
-      const reservation = await reserveFilamentStock(tx, quotation);
+      // Slot dan stok baru dipesan setelah pembayaran masuk. Di sini hanya
+      // dipastikan tagihannya masih bisa dipenuhi.
+      if (
+        !quotation.printer_id ||
+        !quotation.proposed_start ||
+        !quotation.proposed_end
+      ) {
+        throw new AppError(
+          ERROR_CODES.VALIDATION_ERROR,
+          "Mesin dan jadwal harus ditentukan sebelum tagihan dikirim.",
+          400
+        );
+      }
+      await assertSlotFree(tx, {
+        printer_id: quotation.printer_id,
+        start: quotation.proposed_start,
+        end: quotation.proposed_end,
+      });
+      await assertStockAvailable(tx, {
+        material_code: quotation.material_code,
+        color_name: quotation.color_name,
+        grams: Number(quotation.max_filament_grams),
+      });
       const { quotation: updatedQuotation, order: updatedOrder, approvedAt } =
         await markQuotationSentReady(
           tx,
@@ -71,8 +92,7 @@ export async function approveQuotationTx(
         quotation_id: updatedQuotation.id,
         status: updatedQuotation.status,
         order_status: updatedOrder.status,
-        locked_schedule_id: schedule.id,
-        reserved_grams: reservation.reservedGrams,
+        max_price_idr: updatedQuotation.max_price_idr,
         approved_at: approvedAt.toISOString(),
       };
     },

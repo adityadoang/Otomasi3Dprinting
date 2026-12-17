@@ -1,24 +1,30 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { FileBox, UploadCloud, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { FileBox, Upload } from "lucide-react";
+import { pillOutline } from "@/components/shared/ui";
 import { cn } from "@/lib/utils";
 
 const MAX_BYTES = 20 * 1024 * 1024;
 
 function validateModelFile(file: File): string | null {
-  const lower = file.name.toLowerCase();
-  if (!lower.endsWith(".stl") && !lower.endsWith(".obj")) {
-    return "Format file tidak didukung. Harap unggah file .stl atau .obj.";
+  if (!/\.(stl|obj)$/i.test(file.name)) {
+    return "Format file tidak didukung. Unggah file .stl atau .obj.";
   }
   if (file.size <= 0) {
     return "File model 3D kosong.";
   }
   if (file.size > MAX_BYTES) {
-    return "Ukuran file melebihi batas maksimum 20 MB.";
+    return "Ukuran file melebihi 20 MB.";
   }
   return null;
+}
+
+function formatSize(bytes: number): string {
+  const megabytes = bytes / 1024 / 1024;
+  return megabytes >= 1
+    ? `${megabytes.toLocaleString("id-ID", { maximumFractionDigits: 1 })} MB`
+    : `${Math.ceil(bytes / 1024)} KB`;
 }
 
 export function FileUploader({
@@ -30,99 +36,79 @@ export function FileUploader({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   function handleCandidate(candidate: File | undefined) {
     if (!candidate) {
       return;
     }
-    const validationError = validateModelFile(candidate);
-    if (validationError) {
-      setErrorMsg(validationError);
-      onFileSelect(null);
-      return;
-    }
-    setErrorMsg(null);
-    onFileSelect(candidate);
+    const problem = validateModelFile(candidate);
+    setError(problem);
+    onFileSelect(problem ? null : candidate);
   }
 
   return (
     <div className="space-y-2">
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => inputRef.current?.click()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            inputRef.current?.click();
-          }
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
+        onDragOver={(event) => {
+          event.preventDefault();
           setIsDragging(true);
         }}
         onDragLeave={() => setIsDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
+        onDrop={(event) => {
+          event.preventDefault();
           setIsDragging(false);
-          handleCandidate(e.dataTransfer.files[0]);
+          handleCandidate(event.dataTransfer.files[0]);
         }}
         className={cn(
-          "flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center transition-colors",
-          isDragging
-            ? "border-sky-500 bg-sky-50"
-            : "border-slate-300 bg-slate-50/60 hover:border-slate-400 hover:bg-slate-50"
+          "flex flex-wrap items-center gap-4 rounded-xl border border-dashed p-5 transition-colors",
+          isDragging ? "border-ink bg-neutral-200" : "bg-neutral-100",
+          file ? "border-transparent" : "border-neutral-400"
         )}
       >
+        <span
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white"
+          aria-hidden
+        >
+          {file ? (
+            <FileBox className="h-5 w-5" strokeWidth={1.5} />
+          ) : (
+            <Upload className="h-5 w-5" strokeWidth={1.5} />
+          )}
+        </span>
+        <div className="min-w-0 flex-1 basis-40">
+          <p className="truncate text-sm font-semibold">
+            {file ? file.name : "Seret file 3D ke sini"}
+          </p>
+          <p className="mt-0.5 text-xs text-neutral-600">
+            {file
+              ? formatSize(file.size)
+              : "Format .stl atau .obj, paling besar 20 MB"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className={cn(pillOutline, "min-h-10")}
+        >
+          {file ? "Ganti file" : "Pilih file"}
+        </button>
         <input
           ref={inputRef}
           type="file"
           accept=".stl,.obj"
+          aria-label="File 3D"
+          tabIndex={-1}
           className="hidden"
-          onChange={(e) => {
-            handleCandidate(e.target.files?.[0]);
-            e.target.value = "";
+          onChange={(event) => {
+            handleCandidate(event.target.files?.[0]);
+            event.target.value = "";
           }}
         />
-        <UploadCloud className="h-8 w-8 text-slate-400" />
-        <p className="mt-2 text-sm font-medium text-slate-700">
-          Seret &amp; lepas file model 3D di sini, atau klik untuk memilih
-        </p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Mendukung format .stl (ASCII/Binary) dan .obj • Maksimum 20 MB
-        </p>
       </div>
-
-      {file && (
-        <div className="flex items-center justify-between rounded-md border bg-white px-3 py-2 text-sm">
-          <div className="flex items-center gap-2 overflow-hidden">
-            <FileBox className="h-4 w-4 shrink-0 text-sky-600" />
-            <span className="truncate font-medium text-slate-800">
-              {file.name}
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              ({(file.size / 1024).toFixed(1)} KB)
-            </span>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            onClick={() => {
-              onFileSelect(null);
-              setErrorMsg(null);
-            }}
-            aria-label="Hapus file"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      )}
-
-      {errorMsg && (
-        <p className="text-xs font-medium text-red-600" role="alert">
-          {errorMsg}
+      {error && (
+        <p className="text-xs font-medium text-red-700" role="alert">
+          {error}
         </p>
       )}
     </div>

@@ -1,12 +1,10 @@
-import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { Client } from "@gradio/client";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { convertGlbToStl } from "@/lib/geometry/glb-to-stl";
 import type { GeometryMetadata } from "@/lib/geometry/types";
+import { newStoredName, saveFile } from "@/lib/storage";
 
 export type NeuralGeneratedMetadata = GeometryMetadata & {
   source: "hunyuan3d_hf" | "triposg_hf";
@@ -311,20 +309,10 @@ export async function generateModelWithHfImageTo3d(params: {
   }
 
   const converted = convertGlbToStl(glbBuffer, targetHeightMm);
-  const id = crypto.randomUUID();
-  const glbFilename = `${id}.glb`;
-  const stlFilename = `${id}.stl`;
-
-  const uploadsDir = path.resolve(process.cwd(), "public", "uploads");
-  await fs.mkdir(uploadsDir, { recursive: true });
-
-  await Promise.all([
-    fs.writeFile(path.join(uploadsDir, glbFilename), glbBuffer),
-    fs.writeFile(path.join(uploadsDir, stlFilename), converted.stlBuffer),
+  const [glbUrl, stlUrl] = await Promise.all([
+    saveFile(newStoredName(".glb"), glbBuffer),
+    saveFile(newStoredName(".stl"), converted.stlBuffer),
   ]);
-
-  const glbUrl = `/uploads/${glbFilename}`;
-  const stlUrl = `/uploads/${stlFilename}`;
   const baseName = params.prompt?.trim()
     ? params.prompt.trim().split(/\s+/).slice(0, 4).join("_")
     : "model_3d_foto";

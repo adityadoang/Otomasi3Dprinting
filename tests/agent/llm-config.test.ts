@@ -42,17 +42,17 @@ describe("Custom LLM configuration & provider resolution", () => {
     clearLlmEnv();
     process.env.CUSTOM_LLM_BASE_URL = "https://openrouter.ai/api/v1";
     process.env.CUSTOM_LLM_API_KEY = "sk-or-test-key";
-    process.env.CUSTOM_LLM_MODEL = "google/gemini-2.0-flash-001";
+    process.env.CUSTOM_LLM_MODEL = "google/gemini-3.8-flash";
 
     const resolved = resolveModel();
     expect(resolved.provider).toBe("custom");
-    expect(resolved.modelName).toBe("google/gemini-2.0-flash-001");
+    expect(resolved.modelName).toBe("google/gemini-3.8-flash");
 
     const status = getServerLlmStatus();
     expect(status).toEqual({
       env_configured: true,
       env_provider: "custom",
-      env_model: "google/gemini-2.0-flash-001",
+      env_model: "google/gemini-3.8-flash",
     });
   });
 
@@ -82,7 +82,7 @@ describe("Custom LLM configuration & provider resolution", () => {
       apiKey: "AIza-override",
     });
     expect(googleOverride.provider).toBe("google");
-    expect(googleOverride.modelName).toBe("gemini-2.0-flash");
+    expect(googleOverride.modelName).toBe("gemini-3.8-flash");
   });
 
   it("validates llmOverrideSchema rules for custom and standard providers", () => {

@@ -53,3 +53,48 @@ export function intervalsOverlap(
 ): boolean {
   return startA < endB && endA > startB;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Nomor hari kalender WIB, untuk membandingkan tanggal. */
+export function wibDayIndex(date: Date | string): number {
+  return Math.floor((new Date(date).getTime() + WIB_OFFSET_MS) / DAY_MS);
+}
+
+/** "17 Des" */
+export function formatWibDay(date: Date | string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(date));
+}
+
+/** "17.35" */
+export function formatWibTime(date: Date | string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(date));
+}
+
+/** "hari ini 17.35", "besok 08.00", atau "22 Des 17.00". Hanya untuk server. */
+export function formatWibRelative(date: Date | string): string {
+  const days = wibDayIndex(date) - wibDayIndex(new Date());
+  const day =
+    { [-1]: "kemarin", 0: "hari ini", 1: "besok" }[days] ?? formatWibDay(date);
+  return `${day} ${formatWibTime(date)}`;
+}
+
+/** "Jumat, 18 Desember 2026" */
+export function formatWibDate(date: Date | string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(date));
+}

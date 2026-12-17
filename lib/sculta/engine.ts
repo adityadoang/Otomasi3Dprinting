@@ -8,6 +8,7 @@ import {
   isWatertight,
 } from "@/lib/geometry/mesh-metrics";
 import { parseStl } from "@/lib/geometry/stl-parser";
+import { computeSilhouette } from "@/lib/geometry/silhouette";
 import type { GeometryMetadata } from "@/lib/geometry/types";
 
 const globalForSculta = globalThis as unknown as {
@@ -157,6 +158,7 @@ export async function compileScultaPipe(
         volume_cm3: volumeCm3,
         is_watertight: watertight,
         warnings,
+        silhouette: computeSilhouette(parsedMesh),
       },
     };
   } catch (err: unknown) {

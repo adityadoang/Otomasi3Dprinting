@@ -1,68 +1,32 @@
-"use client";
-
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-const STATUS_STYLE_MAP: Record<
-  string,
-  { label: string; className: string }
-> = {
-  DRAFT: {
-    label: "Draf",
-    className: "bg-slate-100 text-slate-700 border-slate-200",
-  },
-  PROCESSING: {
-    label: "Diproses Agen",
-    className: "bg-sky-100 text-sky-800 border-sky-200",
-  },
-  RUNNING: {
-    label: "Berjalan",
-    className: "bg-sky-100 text-sky-800 border-sky-200",
-  },
-  AWAITING_APPROVAL: {
-    label: "Menunggu Persetujuan",
-    className: "bg-violet-100 text-violet-800 border-violet-200",
-  },
-  PENDING_APPROVAL: {
-    label: "Menunggu Persetujuan",
-    className: "bg-violet-100 text-violet-800 border-violet-200",
-  },
-  CONFIRMED: {
-    label: "Dikonfirmasi",
-    className: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  },
-  APPROVED: {
-    label: "Disetujui",
-    className: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  },
-  SENT_READY: {
-    label: "Siap Dikirim",
-    className: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  },
-  COMPLETED: {
-    label: "Selesai",
-    className: "bg-green-100 text-green-800 border-green-200",
-  },
-  NEEDS_REVISION: {
-    label: "Perlu Revisi",
-    className: "bg-amber-100 text-amber-800 border-amber-200",
-  },
-  REJECTED: {
-    label: "Ditolak",
-    className: "bg-red-100 text-red-800 border-red-200",
-  },
-  FAILED: {
-    label: "Gagal",
-    className: "bg-red-100 text-red-800 border-red-200",
-  },
-  CANCELLED: {
-    label: "Dibatalkan",
-    className: "bg-slate-100 text-slate-600 border-slate-200",
-  },
-  RESERVED: {
-    label: "Slot Terkunci",
-    className: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  },
+const TONE = {
+  blue: "bg-blue-100 text-blue-800",
+  yellow: "bg-amber-100 text-amber-900",
+  green: "bg-green-100 text-green-800",
+  red: "bg-red-100 text-red-700",
+  gray: "bg-neutral-200 text-neutral-700",
+};
+
+const STATUS: Record<string, [label: string, tone: keyof typeof TONE]> = {
+  DRAFT: ["Belum dihitung", "gray"],
+  PROCESSING: ["Dihitung agen", "blue"],
+  RUNNING: ["Berjalan", "blue"],
+  AWAITING_APPROVAL: ["Menunggu persetujuan", "yellow"],
+  PENDING_APPROVAL: ["Menunggu persetujuan", "yellow"],
+  AWAITING_PAYMENT: ["Menunggu pembayaran", "yellow"],
+  CONFIRMED: ["Mengantre", "blue"],
+  RESERVED: ["Mengantre", "blue"],
+  PRINTING: ["Sedang dicetak", "blue"],
+  READY: ["Siap diambil", "green"],
+  APPROVED: ["Disetujui", "green"],
+  SENT_READY: ["Tagihan terkirim", "green"],
+  COMPLETED: ["Selesai", "green"],
+  DONE: ["Selesai dicetak", "green"],
+  NEEDS_REVISION: ["Perlu diubah", "yellow"],
+  REJECTED: ["Ditolak", "red"],
+  FAILED: ["Gagal", "red"],
+  CANCELLED: ["Dibatalkan", "gray"],
 };
 
 export function StatusBadge({
@@ -72,17 +36,16 @@ export function StatusBadge({
   status: string;
   className?: string;
 }) {
-  const config = STATUS_STYLE_MAP[status] ?? {
-    label: status,
-    className: "bg-slate-100 text-slate-700 border-slate-200",
-  };
-
+  const [label, tone] = STATUS[status] ?? [status, "gray" as const];
   return (
-    <Badge
-      variant="outline"
-      className={cn("font-medium whitespace-nowrap", config.className, className)}
+    <span
+      className={cn(
+        "inline-flex h-6 items-center rounded-lg px-2 text-xs font-medium whitespace-nowrap",
+        TONE[tone],
+        className
+      )}
     >
-      {config.label}
-    </Badge>
+      {label}
+    </span>
   );
 }

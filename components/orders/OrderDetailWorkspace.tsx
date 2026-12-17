@@ -2,54 +2,38 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  Bot,
-  Box,
-  CalendarClock,
-  ChevronDown,
-  ChevronUp,
-  Code2,
-  Download,
-  History,
-  Loader2,
-  Play,
-  Sparkles,
-} from "lucide-react";
+import { Loader2, Play } from "lucide-react";
 import { toast } from "sonner";
 import { AgentTracePanel } from "@/components/agent-trace/AgentTracePanel";
 import { StatusBadge } from "@/components/agent-trace/StatusBadge";
-import { TraceStepCard, type TraceStep } from "@/components/agent-trace/TraceStepCard";
+import {
+  TraceTimeline,
+  type TraceStep,
+} from "@/components/agent-trace/TraceTimeline";
 import {
   ApprovalGate,
   type QuotationItem,
 } from "@/components/approval/ApprovalGate";
+import { PriceBreakdown } from "@/components/approval/PriceBreakdown";
+import {
+  ProductionPanel,
+  type SellerPayments,
+} from "@/components/approval/ProductionPanel";
 import type { PrinterOption } from "@/components/approval/QuotationEditor";
 import { QuotationPreview } from "@/components/approval/QuotationPreview";
-import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  PageHeader,
+  Panel,
+  PanelTitle,
+  pillPrimary,
+  Row,
+} from "@/components/shared/ui";
 import { getActiveLlmOverride } from "@/lib/client/llm-storage";
+import type { QuoteExplanation } from "@/lib/quotations/compute-quote";
 import { cn } from "@/lib/utils";
+import { formatGrams } from "@/lib/utils/labels";
 import { formatWibDateTime } from "@/lib/utils/time";
-import { Model3DViewer, type ViewerModelFormat } from "./Model3DViewer";
-
-type GeometryMetadataView = {
-  format?: string;
-  triangle_count?: number;
-  volume_cm3?: number;
-  bounding_box_mm?: { x: number; y: number; z: number };
-  is_watertight?: boolean;
-  warnings?: string[];
-  source?: string;
-  engine_label?: string;
-  sculta_pipe?: string;
-  glb_url?: string | null;
-  preview_image_url?: string | null;
-  reference_image_url?: string | null;
-  reference_prompt?: string | null;
-};
+import { ModelPanel } from "./ModelPanel";
 
 export type OrderDetailData = {
   id: string;
@@ -98,14 +82,88 @@ export type OrderDetailData = {
     logs: TraceStep[];
   }[];
   active_printers: PrinterOption[];
-};
+  can_restart_agent: boolean;
+  price_breakdown: QuoteExplanation | null;
+  filament: {
+    brand: string;
+    color_hex: string;
+    available_grams: number;
+  } | null;
+} & SellerPayments;
 
-const POST_PROCESSING_TEXT: Record<string, string> = {
-  NONE: "Tanpa Post-Processing",
-  BASIC_SANDING: "Amplas Dasar",
-  PAINTING: "Cat / Finishing",
-  ASSEMBLY: "Perakitan",
-};
+function SchedulePanel({ quotation }: { quotation: QuotationItem & {
+  schedule: { starts_at: string; ends_at: string; status: string } | null;
+} }) {
+  const { schedule } = quotation;
+  const startsAt = schedule?.starts_at ?? quotation.proposed_start;
+  const endsAt = schedule?.ends_at ?? quotation.proposed_end;
+  return (
+    <Panel>
+      <PanelTitle aside={quotation.printer?.name}>Jadwal cetak</PanelTitle>
+      {startsAt ? (
+        <dl>
+          <Row label="Mulai">{formatWibDateTime(startsAt)}</Row>
+          <Row label="Selesai paling lambat">{formatWibDateTime(endsAt)}</Row>
+        </dl>
+      ) : (
+        <p className="text-sm text-neutral-600">
+          Agen belum menemukan mesin yang kosong.
+        </p>
+      )}
+      <p className="mt-3 text-xs text-ink-soft">
+        {schedule
+          ? "Mesin sudah dipesan untuk pesanan ini."
+          : "Mesin belum dipesan. Jadwal dihitung ulang setelah pembayaran masuk."}
+      </p>
+    </Panel>
+  );
+}
+
+function StockPanel({
+  needed,
+  filament,
+}: {
+  needed: number;
+  filament: NonNullable<OrderDetailData["filament"]>;
+}) {
+  const left = filament.available_grams - needed;
+  const share = Math.min(100, (needed / filament.available_grams) * 100);
+  return (
+    <Panel>
+      <PanelTitle
+        aside={
+          <span
+            className={cn(
+              "inline-flex h-6 items-center rounded-lg px-2 font-medium",
+              left >= 0
+                ? "bg-green-100 text-green-800"
+                : "bg-red-100 text-red-700"
+            )}
+          >
+            {left >= 0 ? "Stok cukup" : "Stok kurang"}
+          </span>
+        }
+      >
+        Stok filamen
+      </PanelTitle>
+      <div className="flex h-3 gap-1" aria-hidden>
+        <span
+          className="min-w-1 rounded border border-black/15"
+          style={{ width: `${share}%`, backgroundColor: filament.color_hex }}
+        />
+        <span className="flex-1 rounded bg-neutral-200" />
+      </div>
+      <div className="mt-2 flex justify-between gap-3 text-xs text-neutral-600">
+        <span>Dipakai paling banyak {formatGrams(needed)}</span>
+        <span>
+          {left >= 0
+            ? `Sisa ${formatGrams(left)}`
+            : `Kurang ${formatGrams(-left)}`}
+        </span>
+      </div>
+    </Panel>
+  );
+}
 
 export function OrderDetailWorkspace({
   initialOrder,
@@ -119,9 +177,6 @@ export function OrderDetailWorkspace({
     initialRunId ?? initialOrder.agent_runs[0]?.run_id ?? null
   );
   const [isStartingAgent, setIsStartingAgent] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
-  const [showScultaCode, setShowScultaCode] = useState(false);
-  const [modelViewMode, setModelViewMode] = useState<"3d" | "png">("3d");
 
   const refreshOrder = useCallback(async () => {
     try {
@@ -157,12 +212,12 @@ export function OrderDetailWorkspace({
 
       if (!res.ok || !data.run_id) {
         throw new Error(
-          data.error?.message ?? "Gagal memulai eksekusi agen."
+          data.error?.message ?? "Gagal menjalankan agen."
         );
       }
 
       setActiveRunId(data.run_id);
-      toast.success("Agen dimulai. Memantau jejak eksekusi secara real-time...");
+      toast.success("Agen mulai bekerja.");
       await refreshOrder();
     } catch (err: unknown) {
       toast.error(
@@ -186,428 +241,109 @@ export function OrderDetailWorkspace({
   const canStartAgent =
     order.status === "DRAFT" ||
     order.status === "NEEDS_REVISION" ||
-    (order.status === "PROCESSING" && activeRun?.status === "FAILED");
+    order.can_restart_agent;
 
-  const geometry = (order.model_file?.geometry_metadata ??
-    null) as GeometryMetadataView | null;
-
-  const viewerTarget: { url: string; format: ViewerModelFormat } | null =
-    geometry?.glb_url
-      ? { url: geometry.glb_url, format: "glb" }
-      : order.model_file?.storage_path
-        ? {
-            url: order.model_file.storage_path,
-            format:
-              order.model_file.file_format === "obj" ||
-              order.model_file.original_name.toLowerCase().endsWith(".obj")
-                ? "obj"
-                : "stl",
-          }
-        : null;
+  const awaitingSchedule =
+    latestQuotation &&
+    !latestQuotation.schedule &&
+    ["PENDING_APPROVAL", "SENT_READY"].includes(latestQuotation.status);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1 rounded-md border bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Kembali</span>
-          </Link>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-mono text-xl font-bold text-slate-900">
-                {order.order_code}
-              </h1>
-              <StatusBadge status={order.status} />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {order.customer.name} ({order.customer.contact})
-            </p>
-          </div>
-        </div>
-
+    <div className="space-y-6">
+      <PageHeader
+        crumb={
+          <>
+            <Link href="/orders" className="hover:underline">
+              Pesanan
+            </Link>{" "}
+            / {order.order_code}
+          </>
+        }
+        title={order.model_file?.original_name ?? "Model dari deskripsi"}
+        description={`${order.customer.name} (${order.customer.contact}), dibutuhkan ${formatWibDateTime(order.deadline)}`}
+      >
+        <StatusBadge status={order.status} />
         {canStartAgent && (
-          <Button
+          <button
             type="button"
             onClick={handleStartAgent}
             disabled={isStartingAgent}
-            className="gap-2"
+            className={pillPrimary}
           >
             {isStartingAgent ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
             ) : (
-              <Play className="h-4 w-4" />
+              <Play className="h-4 w-4" aria-hidden />
             )}
-            <span>
-              {isStartingAgent ? "Memulai Agen..." : "Jalankan Agen"}
-            </span>
-          </Button>
+            {isStartingAgent ? "Memulai agen" : "Jalankan agen"}
+          </button>
         )}
-      </div>
+      </PageHeader>
 
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <div className="min-w-0 flex-1 space-y-4">
-          <Card className="bg-white">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Ringkasan Pesanan</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-3 text-sm sm:grid-cols-2">
-              <div>
-                <div className="text-xs text-muted-foreground">
-                  Material &amp; Warna
-                </div>
-                <div className="font-medium">
-                  {order.material_code} — {order.color_name}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Jumlah</div>
-                <div className="font-medium">{order.quantity} pcs</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">
-                  Post-Processing
-                </div>
-                <div className="font-medium">
-                  {POST_PROCESSING_TEXT[order.post_processing] ??
-                    order.post_processing}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">
-                  Deadline (WIB)
-                </div>
-                <div className="font-medium">
-                  {formatWibDateTime(order.deadline)}
-                </div>
-              </div>
-              {order.notes && (
-                <div className="sm:col-span-2">
-                  <div className="text-xs text-muted-foreground">Catatan</div>
-                  <div className="mt-0.5 rounded-md bg-slate-50 p-2.5 text-slate-700">
-                    {order.notes}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="bg-white">
-            <CardHeader className="flex flex-row items-center gap-2 space-y-0 pb-3">
-              <Box className="h-4 w-4 text-sky-600" />
-              <CardTitle className="text-base">
-                Informasi Model 3D
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {!order.model_file ? (
-                <p className="text-sm text-muted-foreground">
-                  Tidak ada file model 3D terlampir (menggunakan spesifikasi manual).
-                </p>
-              ) : (
-                <div className="space-y-3 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-slate-800">
-                        {order.model_file.original_name}
-                      </span>
-                      {(geometry?.source === "sculta_ai" ||
-                        geometry?.source === "hunyuan3d_hf" ||
-                        geometry?.source === "triposg_hf") && (
-                        <Badge className="gap-1 bg-sky-600 text-[10px] text-white">
-                          <Sparkles className="h-3 w-3" />
-                          <span>
-                            {geometry.engine_label ??
-                              (geometry.source === "sculta_ai"
-                                ? "Dibuat AI + Sculta"
-                                : "Dibuat AI (Hunyuan3D)")}
-                          </span>
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground">
-                        {order.model_file.file_format.toUpperCase()} •{" "}
-                        {(order.model_file.size_bytes / 1024).toFixed(1)} KB
-                      </span>
-                      {order.model_file.storage_path && (
-                        <a
-                          href={order.model_file.storage_path}
-                          download={order.model_file.original_name}
-                          className={cn(
-                            buttonVariants({ variant: "outline", size: "xs" }),
-                            "gap-1"
-                          )}
-                        >
-                          <Download className="h-3 w-3" />
-                          <span>Unduh .STL</span>
-                        </a>
-                      )}
-                    </div>
-                  </div>
-
-                  {(viewerTarget || geometry?.preview_image_url || geometry?.reference_image_url) && (
-                    <div className="space-y-3">
-                      {viewerTarget && geometry?.preview_image_url && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant={modelViewMode === "3d" ? "default" : "outline"}
-                            onClick={() => setModelViewMode("3d")}
-                          >
-                            3D Interaktif (Putar 360°)
-                          </Button>
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant={modelViewMode === "png" ? "default" : "outline"}
-                            onClick={() => setModelViewMode("png")}
-                          >
-                            Pratinjau 4-Sudut (PNG)
-                          </Button>
-                        </div>
-                      )}
-
-                      <div
-                        className={cn(
-                          "grid gap-3",
-                          geometry?.reference_image_url
-                            ? "sm:grid-cols-2"
-                            : "grid-cols-1"
-                        )}
-                      >
-                        {viewerTarget && (modelViewMode === "3d" || !geometry?.preview_image_url) ? (
-                          <Model3DViewer
-                            url={viewerTarget.url}
-                            format={viewerTarget.format}
-                            heightClassName="h-64"
-                          />
-                        ) : geometry?.preview_image_url ? (
-                          <div className="overflow-hidden rounded-lg border bg-slate-100">
-                            <div className="border-b bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600">
-                              Pratinjau 3D Studio (Sculta)
-                            </div>
-                            <img
-                              src={geometry.preview_image_url}
-                              alt="Pratinjau 3D Sculta"
-                              className="h-auto w-full object-contain"
-                            />
-                          </div>
-                        ) : null}
-
-                        {geometry?.reference_image_url && (
-                          <div className="overflow-hidden rounded-lg border bg-slate-100">
-                            <div className="border-b bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600">
-                              Gambar Referensi Pelanggan
-                            </div>
-                            <img
-                              src={geometry.reference_image_url}
-                              alt="Gambar referensi"
-                              className="h-56 w-full bg-white object-contain"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {geometry ? (
-                    <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-4">
-                      <div>
-                        <div className="text-xs text-muted-foreground">
-                          Segitiga
-                        </div>
-                        <div className="font-mono font-semibold">
-                          {geometry.triangle_count?.toLocaleString("id-ID") ?? "-"}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-muted-foreground">
-                          Volume
-                        </div>
-                        <div className="font-mono font-semibold">
-                          {geometry.volume_cm3 ?? "-"} cm³
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-muted-foreground">
-                          Bounding Box (mm)
-                        </div>
-                        <div className="font-mono text-xs font-semibold">
-                          {geometry.bounding_box_mm
-                            ? `${geometry.bounding_box_mm.x} × ${geometry.bounding_box_mm.y} × ${geometry.bounding_box_mm.z}`
-                            : "-"}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-muted-foreground">
-                          Watertight
-                        </div>
-                        <div
-                          className={`font-semibold ${
-                            geometry.is_watertight
-                              ? "text-emerald-700"
-                              : "text-amber-700"
-                          }`}
-                        >
-                          {geometry.is_watertight ? "Ya (Valid)" : "Tidak"}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Metadata geometri akan dihitung oleh agen saat dijalankan.
-                    </p>
-                  )}
-
-                  {geometry && geometry.is_watertight === false && (
-                    <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span>
-                        Mesh model ini tidak watertight. Agen akan menandai estimasi dengan tingkat kepercayaan <strong>medium</strong>.
-                      </span>
-                    </div>
-                  )}
-
-                  {geometry?.sculta_pipe && (
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => setShowScultaCode((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:underline"
-                      >
-                        <Code2 className="h-3.5 w-3.5" />
-                        <span>
-                          {showScultaCode
-                            ? "Sembunyikan Kode Sculta-Pipe"
-                            : "Lihat Kode Sculta-Pipe"}
-                        </span>
-                      </button>
-                      {showScultaCode && (
-                        <pre className="mt-2 max-h-56 overflow-auto rounded-md border bg-slate-950 p-3 font-mono text-xs text-slate-100">
-                          {geometry.sculta_pipe}
-                        </pre>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {latestQuotation?.schedule && (
-            <Card className="border-emerald-200 bg-white">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <div className="flex items-center gap-2">
-                  <CalendarClock className="h-4 w-4 text-emerald-600" />
-                  <CardTitle className="text-base">
-                    Jadwal Mesin Terkunci
-                  </CardTitle>
-                </div>
-                <StatusBadge status={latestQuotation.schedule.status} />
-              </CardHeader>
-              <CardContent className="grid gap-2 text-sm sm:grid-cols-3">
-                <div>
-                  <div className="text-xs text-muted-foreground">Mesin</div>
-                  <div className="font-medium">
-                    {latestQuotation.printer?.name ?? "-"}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">Mulai (WIB)</div>
-                  <div className="text-xs font-medium">
-                    {formatWibDateTime(latestQuotation.schedule.starts_at)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground">Selesai (WIB)</div>
-                  <div className="text-xs font-medium">
-                    {formatWibDateTime(latestQuotation.schedule.ends_at)}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+      {/* Di layar sempit kedua kolom dilebur; teks tagihan dan riwayat agen turun ke akhir. */}
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="min-w-0 max-xl:contents xl:space-y-4">
+          <ModelPanel order={order} />
+          {latestQuotation && (
+            <PriceBreakdown
+              quotation={latestQuotation}
+              breakdown={order.price_breakdown}
+            />
           )}
-
-          {latestQuotation &&
-            (latestQuotation.status === "SENT_READY" ||
-              latestQuotation.status === "APPROVED") && (
-              <QuotationPreview
-                quotationCode={latestQuotation.quotation_code}
-                orderCode={order.order_code}
-                customerName={order.customer.name}
-                materialCode={latestQuotation.material_code}
-                colorName={latestQuotation.color_name}
-                quantity={latestQuotation.quantity}
-                filamentGramsTotal={latestQuotation.filament_grams_total}
-                printMinutesTotal={latestQuotation.print_minutes_total}
-                roundedPriceIdr={latestQuotation.rounded_price_idr}
-                printerName={latestQuotation.printer?.name ?? null}
-                proposedStart={latestQuotation.proposed_start}
-                proposedEnd={latestQuotation.proposed_end}
-              />
-            )}
-
-          {activeRun?.status === "FAILED" && activeRun.failure_reason && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-              <strong>Eksekusi Agen Gagal:</strong> {activeRun.failure_reason}
-            </div>
+          {latestQuotation?.status === "SENT_READY" && (
+            <QuotationPreview
+              quotationCode={latestQuotation.quotation_code}
+              orderCode={order.order_code}
+              customerName={order.customer.name}
+              materialCode={latestQuotation.material_code}
+              colorName={latestQuotation.color_name}
+              quantity={latestQuotation.quantity}
+              filamentGramsTotal={latestQuotation.max_filament_grams}
+              printMinutesTotal={latestQuotation.max_print_minutes}
+              maxPriceIdr={latestQuotation.max_price_idr}
+              printerName={latestQuotation.printer?.name ?? null}
+              proposedStart={latestQuotation.proposed_start}
+              proposedEnd={latestQuotation.proposed_end}
+            />
           )}
-
           {previousRuns.length > 0 && (
-            <Card className="bg-white">
-              <CardHeader className="pb-2">
-                <button
-                  type="button"
-                  onClick={() => setShowHistory((prev) => !prev)}
-                  className="flex w-full items-center justify-between text-left"
-                >
-                  <span className="flex items-center gap-2 text-sm font-semibold">
-                    <History className="h-4 w-4 text-slate-500" />
-                    <span>Riwayat Run Sebelumnya ({previousRuns.length})</span>
-                  </span>
-                  {showHistory ? (
-                    <ChevronUp className="h-4 w-4 text-slate-500" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-slate-500" />
-                  )}
-                </button>
-              </CardHeader>
-              {showHistory && (
-                <CardContent className="space-y-4 pt-2">
+            <Panel className="max-xl:order-1">
+              <details>
+                <summary className="cursor-pointer font-semibold">
+                  Percobaan agen sebelumnya ({previousRuns.length})
+                </summary>
+                <div className="mt-4 space-y-6">
                   {previousRuns.map((run) => (
-                    <div
-                      key={run.run_id}
-                      className="space-y-2 rounded-lg border bg-slate-50 p-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-mono text-slate-600">
-                          {run.model_name} • {formatWibDateTime(run.started_at)}
+                    <section key={run.run_id} className="border-t pt-4">
+                      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
+                        <span>
+                          {formatWibDateTime(run.started_at)}, {run.model_name}
                         </span>
                         <StatusBadge status={run.status} />
                       </div>
-                      <div className="space-y-2">
-                        {run.logs.map((step) => (
-                          <TraceStepCard
-                            key={`${step.run_id}-${step.step_index}`}
-                            step={step}
-                            runStatus={run.status}
-                          />
-                        ))}
-                      </div>
-                    </div>
+                      <TraceTimeline steps={run.logs} running={false} />
+                    </section>
                   ))}
-                </CardContent>
-              )}
-            </Card>
+                </div>
+              </details>
+            </Panel>
           )}
         </div>
 
-        <div className="w-full space-y-4 lg:w-[420px] lg:shrink-0">
+        <div className="min-w-0 max-xl:contents xl:space-y-4">
+          {latestQuotation?.status === "SENT_READY" && (
+            <ProductionPanel
+              key={order.status}
+              orderId={order.id}
+              orderStatus={order.status}
+              quotation={latestQuotation}
+              scheduled={Boolean(latestQuotation.schedule)}
+              money={order}
+              onActionComplete={() => {
+                void refreshOrder();
+              }}
+            />
+          )}
           {activeRun ? (
             <AgentTracePanel
               runId={activeRun.run_id}
@@ -618,19 +354,22 @@ export function OrderDetailWorkspace({
               }}
             />
           ) : (
-            <Card className="bg-white">
-              <CardContent className="flex flex-col items-center justify-center p-8 text-center">
-                <Bot className="h-10 w-10 text-slate-300" />
-                <h3 className="mt-3 text-sm font-semibold text-slate-800">
-                  Jejak Eksekusi Agen Belum Tersedia
-                </h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Klik tombol <strong>Jalankan Agen</strong> untuk memproses file 3D, mengecek stok filamen, mencari slot mesin, dan menyusun quotation.
-                </p>
-              </CardContent>
-            </Card>
+            <Panel>
+              <PanelTitle>Jejak agen</PanelTitle>
+              <p className="text-sm text-neutral-600">
+                Agen belum dijalankan. Tekan Jalankan agen untuk membaca file
+                3D, memeriksa stok, mencari mesin, dan menghitung harganya.
+              </p>
+            </Panel>
           )}
-
+          {activeRun?.status === "FAILED" && activeRun.failure_reason && (
+            <p
+              role="alert"
+              className="rounded-[20px] bg-red-100 p-5 text-sm text-red-700"
+            >
+              Agen berhenti: {activeRun.failure_reason}
+            </p>
+          )}
           {latestQuotation && (
             <ApprovalGate
               quotation={latestQuotation}
@@ -638,6 +377,15 @@ export function OrderDetailWorkspace({
               onActionComplete={() => {
                 void refreshOrder();
               }}
+            />
+          )}
+          {latestQuotation && latestQuotation.status !== "REJECTED" && (
+            <SchedulePanel quotation={latestQuotation} />
+          )}
+          {awaitingSchedule && order.filament && (
+            <StockPanel
+              needed={latestQuotation.max_filament_grams}
+              filament={order.filament}
             />
           )}
         </div>
