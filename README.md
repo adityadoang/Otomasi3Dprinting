@@ -4,7 +4,7 @@ Asisten pra-produksi untuk jasa 3D printing custom. Agen AI mengukur model 3D, m
 
 Dibuat untuk Tech League 2026, cabang Software Development.
 
-- Aplikasi: _isi URL deployment sebelum pengumpulan_
+- Aplikasi: _[PrintFlow Agent](http://blaterk.rakuhatoru.cloud/)_
 
 ## Key features
 
