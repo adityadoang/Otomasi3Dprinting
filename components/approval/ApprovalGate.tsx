@@ -46,6 +46,7 @@ export type QuotationItem = {
   max_print_minutes: number;
   price_ceiling_idr: number;
   max_price_idr: number;
+  has_custom_components?: boolean;
   final_price_idr: number | null;
   margin_percent: number;
   reasoning_summary: string;

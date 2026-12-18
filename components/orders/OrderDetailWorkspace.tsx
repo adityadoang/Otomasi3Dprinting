@@ -289,6 +289,9 @@ export function OrderDetailWorkspace({
             <PriceBreakdown
               quotation={latestQuotation}
               breakdown={order.price_breakdown}
+              onUpdated={() => {
+                void refreshOrder();
+              }}
             />
           )}
           {latestQuotation?.status === "SENT_READY" && (

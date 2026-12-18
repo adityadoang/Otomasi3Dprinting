@@ -4,11 +4,16 @@ import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { formatIdr } from "@/lib/utils/money";
 import { addMinutes } from "@/lib/utils/time";
+import {
+  type PriceComponents,
+  summarizePriceComponents,
+} from "./price-components";
 
 export type EditQuotationInput = {
   max_price_idr?: number;
   printer_id?: string;
   proposed_start?: string;
+  price_components?: PriceComponents;
 };
 
 export async function editPendingQuotation(
@@ -45,11 +50,30 @@ export async function editPendingQuotation(
       const nextEnd = nextStart
         ? addMinutes(nextStart, existing.max_print_minutes)
         : null;
-      const nextPrice = input.max_price_idr ?? existing.max_price_idr;
-      if (nextPrice > existing.price_ceiling_idr) {
+      let nextCeiling = existing.price_ceiling_idr;
+      let nextHpp = existing.hpp_idr;
+      let nextMarginPercent = Number(existing.margin_percent);
+      let nextPrice = input.max_price_idr ?? existing.max_price_idr;
+
+      if (input.price_components) {
+        const summary = summarizePriceComponents(input.price_components);
+        if (summary.total < 1000) {
+          throw new AppError(
+            ERROR_CODES.VALIDATION_ERROR,
+            "Total gabungan 6 komponen harga minimal Rp1.000.",
+            400
+          );
+        }
+        nextCeiling = summary.total;
+        nextHpp = summary.hpp_idr;
+        nextMarginPercent = summary.margin_percent;
+        nextPrice = input.max_price_idr ?? summary.total;
+      }
+
+      if (nextPrice > nextCeiling) {
         throw new AppError(
           ERROR_CODES.VALIDATION_ERROR,
-          `Harga maksimal tidak boleh melewati hitungan agen, ${formatIdr(existing.price_ceiling_idr)}.`,
+          `Harga maksimal tidak boleh melewati hitungan agen, ${formatIdr(nextCeiling)}.`,
           400
         );
       }
@@ -96,6 +120,11 @@ export async function editPendingQuotation(
       }
 
       const changes: string[] = [];
+      if (input.price_components) {
+        changes.push(
+          `price_components diubah -> total ${formatIdr(nextCeiling)}`
+        );
+      }
       if (
         input.max_price_idr !== undefined &&
         input.max_price_idr !== existing.max_price_idr
@@ -120,6 +149,14 @@ export async function editPendingQuotation(
       const updated = await tx.quotation.update({
         where: { id: quotationId },
         data: {
+          ...(input.price_components
+            ? {
+                price_components: input.price_components,
+                hpp_idr: nextHpp,
+                margin_percent: nextMarginPercent,
+                price_ceiling_idr: nextCeiling,
+              }
+            : {}),
           max_price_idr: nextPrice,
           printer_id: nextPrinterId,
           proposed_start: nextStart,

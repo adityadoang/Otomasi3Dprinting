@@ -256,6 +256,7 @@ model Quotation {
   price_ceiling_idr    Int
   /// Harga maksimal yang ditagihkan ke pembeli.
   max_price_idr        Int
+  price_components     Json?
   final_filament_grams Decimal?        @db.Decimal(10, 2)
   final_print_minutes  Int?
   final_price_idr      Int?

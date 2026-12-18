@@ -285,6 +285,7 @@ export async function getOrderDetail(orderId: string) {
       max_print_minutes: q.max_print_minutes,
       price_ceiling_idr: q.price_ceiling_idr,
       max_price_idr: q.max_price_idr,
+      has_custom_components: Boolean(q.price_components),
       final_filament_grams:
         q.final_filament_grams === null ? null : Number(q.final_filament_grams),
       final_print_minutes: q.final_print_minutes,

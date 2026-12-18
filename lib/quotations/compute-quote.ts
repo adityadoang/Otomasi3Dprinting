@@ -5,6 +5,10 @@ import { estimatePrint } from "@/lib/estimation/print-estimator";
 import { calculateCost } from "@/lib/pricing/cost-calculator";
 import { withReserve } from "@/lib/pricing/price-reserve";
 import { loadPricingSettings } from "@/lib/pricing/settings";
+import {
+  parsePriceComponents,
+  summarizePriceComponents,
+} from "./price-components";
 
 const volumeSchema = z.object({ volume_cm3: z.number().positive() });
 
@@ -123,32 +127,54 @@ export async function explainQuote(
     | "max_print_minutes"
     | "rounded_price_idr"
     | "price_ceiling_idr"
-  >,
+  > & { price_components?: unknown },
   postProcessing: PostProcessing
 ) {
+  const customComponents = parsePriceComponents(quotation.price_components);
   const [profile, settings] = await Promise.all([
     getFilamentProfile(quotation.material_code, quotation.color_name),
     loadPricingSettings(),
   ]);
-  if (!profile) {
+  const breakdown = profile
+    ? (grams: number, minutes: number) => {
+        const cost = calculateCost({
+          filament_grams_total: grams,
+          price_per_gram_idr: profile.price_per_gram_idr,
+          print_minutes_total: minutes,
+          post_processing: postProcessing,
+          margin_percent: Number(quotation.margin_percent),
+          settings,
+        });
+        return {
+          ...cost.cost_breakdown_idr,
+          margin: cost.suggested_price_idr - cost.hpp_idr,
+          rounding: cost.rounded_price_idr - cost.suggested_price_idr,
+          total: cost.rounded_price_idr,
+        };
+      }
+    : null;
+
+  if (customComponents) {
+    const custom = summarizePriceComponents(customComponents);
+    if (custom.total !== quotation.price_ceiling_idr) {
+      return null;
+    }
+    const maybeEstimate = breakdown
+      ? breakdown(
+          Number(quotation.filament_grams_total),
+          quotation.print_minutes_total
+        )
+      : null;
+    const estimate =
+      maybeEstimate && maybeEstimate.total === quotation.rounded_price_idr
+        ? maybeEstimate
+        : custom.ceiling;
+    return { estimate, ceiling: custom.ceiling };
+  }
+
+  if (!breakdown) {
     return null;
   }
-  const breakdown = (grams: number, minutes: number) => {
-    const cost = calculateCost({
-      filament_grams_total: grams,
-      price_per_gram_idr: profile.price_per_gram_idr,
-      print_minutes_total: minutes,
-      post_processing: postProcessing,
-      margin_percent: Number(quotation.margin_percent),
-      settings,
-    });
-    return {
-      ...cost.cost_breakdown_idr,
-      margin: cost.suggested_price_idr - cost.hpp_idr,
-      rounding: cost.rounded_price_idr - cost.suggested_price_idr,
-      total: cost.rounded_price_idr,
-    };
-  };
   const estimate = breakdown(
     Number(quotation.filament_grams_total),
     quotation.print_minutes_total

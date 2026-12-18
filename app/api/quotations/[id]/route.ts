@@ -4,6 +4,7 @@ import { requireSeller } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { getQuotationDetail } from "@/lib/queries";
 import { editPendingQuotation } from "@/lib/quotations/edit-quotation";
+import { priceComponentsSchema } from "@/lib/quotations/price-components";
 
 export const dynamic = "force-dynamic";
 
@@ -14,12 +15,14 @@ const patchQuotationSchema = z
     max_price_idr: z.number().int().min(1000, "Harga minimal Rp1.000.").optional(),
     printer_id: z.string().uuid("ID printer tidak valid.").optional(),
     proposed_start: z.string().datetime({ offset: true }).optional(),
+    price_components: priceComponentsSchema.optional(),
   })
   .refine(
     (val) =>
       val.max_price_idr !== undefined ||
       val.printer_id !== undefined ||
-      val.proposed_start !== undefined,
+      val.proposed_start !== undefined ||
+      val.price_components !== undefined,
     { message: "Minimal satu field harus diubah." }
   );
 

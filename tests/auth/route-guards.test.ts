@@ -24,7 +24,6 @@ const SELLER_ROUTES = [
   "quotations/[id]/approve/route.ts",
   "quotations/[id]/reject/route.ts",
   "quotations/[id]/route.ts",
-  "settings/pricing/route.ts",
 ];
 
 const routes = fs
