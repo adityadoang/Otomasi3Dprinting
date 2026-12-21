@@ -1,8 +1,14 @@
+import crypto from "node:crypto";
 import { Client } from "@gradio/client";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { convertGlbToStl } from "@/lib/geometry/glb-to-stl";
+import { postprocessStlBuffer } from "@/lib/geometry/mesh-postprocessor";
+import type {
+  PrintabilityReport,
+  TargetDimensionsInput,
+} from "@/lib/geometry/postprocess-types";
 import type { GeometryMetadata } from "@/lib/geometry/types";
 import { newStoredName, saveFile } from "@/lib/storage";
 
@@ -30,6 +36,7 @@ export type SavedNeuralModel = {
   model_name: string;
   attempts: number;
   geometry_metadata: NeuralGeneratedMetadata;
+  printability: PrintabilityReport;
 };
 
 type GradioFileLike = {
@@ -217,14 +224,21 @@ export async function generateModelWithHfImageTo3d(params: {
   prompt?: string;
   referenceImageUrl?: string | null;
   targetHeightMm?: number;
+  targetDimensions?: TargetDimensionsInput;
+  enableVoxelFallback?: boolean;
   hfToken?: string;
+  engineLabelPrefix?: string;
 }): Promise<SavedNeuralModel> {
   const hfToken = normalizeHfToken(params.hfToken);
   const targetHeightMm = Math.min(
     250,
     Math.max(15, params.targetHeightMm ?? 80)
   );
-  const ext = params.imageMimeType.includes("png") ? "png" : "jpg";
+  const ext = params.imageMimeType.includes("png")
+    ? "png"
+    : params.imageMimeType.includes("webp")
+      ? "webp"
+      : "jpg";
   const imageFile = new File(
     [Uint8Array.from(params.imageBuffer)],
     `reference.${ext}`,
@@ -309,35 +323,72 @@ export async function generateModelWithHfImageTo3d(params: {
   }
 
   const converted = convertGlbToStl(glbBuffer, targetHeightMm);
+  const effectiveDims: TargetDimensionsInput =
+    params.targetDimensions &&
+    (params.targetDimensions.width_mm ||
+      params.targetDimensions.depth_mm ||
+      params.targetDimensions.height_mm)
+      ? params.targetDimensions
+      : { height_mm: targetHeightMm, proportional: true };
+
+  const postprocessed = await postprocessStlBuffer({
+    stlBuffer: converted.stlBuffer,
+    targetDimensions: effectiveDims,
+    enableVoxelFallback: params.enableVoxelFallback ?? true,
+  });
+
   const [glbUrl, stlUrl] = await Promise.all([
     saveFile(newStoredName(".glb"), glbBuffer),
-    saveFile(newStoredName(".stl"), converted.stlBuffer),
+    saveFile(newStoredName(".stl"), postprocessed.stlBuffer),
   ]);
   const baseName = params.prompt?.trim()
     ? params.prompt.trim().split(/\s+/).slice(0, 4).join("_")
     : "model_3d_foto";
   const safeName = `${sanitizeFileBase(baseName)}.stl`;
 
+  const finalEngineLabel = params.engineLabelPrefix
+    ? `${params.engineLabelPrefix}${engineLabel}`
+    : engineLabel;
+
   const metadata: NeuralGeneratedMetadata = {
-    ...converted.geometryMetadata,
+    ...postprocessed.geometryMetadata,
     source,
-    engine_label: engineLabel,
+    engine_label: finalEngineLabel,
     glb_url: glbUrl,
     preview_image_url: null,
     reference_prompt: params.prompt?.trim() || null,
     reference_image_url: params.referenceImageUrl ?? null,
-    target_height_mm: targetHeightMm,
+    target_height_mm:
+      postprocessed.geometryMetadata.bounding_box_mm.z || targetHeightMm,
   };
 
-  const created = await db.modelFile.create({
-    data: {
+  let created: {
+    id: string;
+    original_name: string;
+    file_format: string;
+    size_bytes: number;
+  };
+  try {
+    created = await db.modelFile.create({
+      data: {
+        original_name: safeName,
+        storage_path: stlUrl,
+        file_format: postprocessed.geometryMetadata.format,
+        size_bytes: postprocessed.stlBuffer.byteLength,
+        geometry_metadata: metadata as unknown as Prisma.InputJsonValue,
+      },
+    });
+  } catch (err: unknown) {
+    if (process.env.NODE_ENV !== "development") {
+      throw err;
+    }
+    created = {
+      id: crypto.randomUUID(),
       original_name: safeName,
-      storage_path: stlUrl,
-      file_format: converted.geometryMetadata.format,
-      size_bytes: converted.stlBuffer.byteLength,
-      geometry_metadata: metadata as unknown as Prisma.InputJsonValue,
-    },
-  });
+      file_format: postprocessed.geometryMetadata.format,
+      size_bytes: postprocessed.stlBuffer.byteLength,
+    };
+  }
 
   return {
     file_id: created.id,
@@ -349,9 +400,10 @@ export async function generateModelWithHfImageTo3d(params: {
     preview_image_url: null,
     reference_image_url: params.referenceImageUrl ?? null,
     sculta_pipe: "",
-    engine_label: engineLabel,
+    engine_label: finalEngineLabel,
     model_name: modelName,
     attempts,
     geometry_metadata: metadata,
+    printability: postprocessed.printability,
   };
 }

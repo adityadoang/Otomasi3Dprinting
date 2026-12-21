@@ -5,6 +5,9 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { UnsupportedFormatError } from "@/lib/errors";
 import { measureModel } from "@/lib/files/upload-file";
+import { parseObj } from "@/lib/geometry/obj-parser";
+import { evaluatePrintability } from "@/lib/geometry/printability-checker";
+import { parseStl } from "@/lib/geometry/stl-parser";
 import { readByStoragePath } from "@/lib/storage";
 
 const cachedGeometrySchema = z.object({
@@ -18,6 +21,7 @@ const cachedGeometrySchema = z.object({
   volume_cm3: z.number(),
   is_watertight: z.boolean(),
   warnings: z.array(z.string()).optional(),
+  printability: z.record(z.unknown()).optional(),
 });
 
 function buildWarnings(watertight: boolean): string[] {
@@ -72,6 +76,7 @@ export const parse3dModelMetadata = tool({
             is_watertight: cached.is_watertight,
             warnings:
               cached.warnings ?? buildWarnings(cached.is_watertight),
+            ...(cached.printability ? { printability: cached.printability } : {}),
           };
         }
       }
@@ -87,23 +92,38 @@ export const parse3dModelMetadata = tool({
       }
 
       const ext = path.extname(modelFile.original_name).toLowerCase();
-      const metadata = measureModel(
-        fileBuffer,
-        ext === ".obj" || modelFile.file_format === "obj" ? ".obj" : ".stl"
-      );
+      const resolvedExt =
+        ext === ".obj" || modelFile.file_format === "obj" ? ".obj" : ".stl";
+      const metadata = measureModel(fileBuffer, resolvedExt);
+
+      const mesh =
+        resolvedExt === ".obj"
+          ? parseObj(fileBuffer.toString("utf8"))
+          : parseStl(
+              fileBuffer.buffer.slice(
+                fileBuffer.byteOffset,
+                fileBuffer.byteOffset + fileBuffer.byteLength
+              ) as ArrayBuffer
+            );
+      const printability = evaluatePrintability({ mesh });
+      const enriched = {
+        ...metadata,
+        warnings: printability.warnings,
+        printability,
+      };
 
       await db.modelFile.update({
         where: { id: modelFile.id },
         data: {
-          file_format: metadata.format,
-          geometry_metadata: metadata as unknown as Prisma.InputJsonValue,
+          file_format: enriched.format,
+          geometry_metadata: enriched as unknown as Prisma.InputJsonValue,
         },
       });
 
       // Siluet hanya untuk gambar di layar; undefined tidak ikut ke LLM.
       return {
         file_id: modelFile.id,
-        ...metadata,
+        ...enriched,
         silhouette: undefined,
       };
     } catch (err: unknown) {

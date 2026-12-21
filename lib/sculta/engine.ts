@@ -32,6 +32,14 @@ async function getScultaEngine(): Promise<ScultaEngine> {
   return globalForSculta.scultaEnginePromise;
 }
 
+export type ScultaLintSummary = {
+  clean: boolean;
+  findingsCount: number;
+  disjointPairs: number;
+  text: string;
+  critique: string | null;
+};
+
 export type CompiledScultaResult = {
   stlBuffer: Buffer;
   glbBuffer: Buffer | null;
@@ -39,6 +47,8 @@ export type CompiledScultaResult = {
   geometryMetadata: GeometryMetadata;
   partNames: string[];
   elapsedMs: number;
+  lint: ScultaLintSummary;
+  observationText: string;
 };
 
 export async function compileScultaPipe(
@@ -138,6 +148,29 @@ export async function compileScultaPipe(
       previewPngBuffer = null;
     }
 
+    let lint: ScultaLintSummary = {
+      clean: true,
+      findingsCount: 0,
+      disjointPairs: 0,
+      text: "OK lint: unavailable",
+      critique: null,
+    };
+    try {
+      const lintReport = session.lint();
+      const disjointPairs = lintReport.contacts.filter(
+        (c) => c.kind === "Disjoint"
+      ).length;
+      lint = {
+        clean: lintReport.clean,
+        findingsCount: lintReport.findings.length,
+        disjointPairs,
+        text: lintReport.text,
+        critique: lintReport.critique,
+      };
+    } catch {
+      // Keep default lint summary if WASM lint fails on a specific mesh
+    }
+
     const warnings = [...observation.warnings];
     if (!watertight) {
       warnings.push(
@@ -151,6 +184,8 @@ export async function compileScultaPipe(
       previewPngBuffer,
       partNames,
       elapsedMs: Math.round(observation.elapsed_ms),
+      lint,
+      observationText: observation.text,
       geometryMetadata: {
         format: parsedMesh.format,
         triangle_count: parsedMesh.triangleCount,

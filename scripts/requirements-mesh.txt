@@ -1,0 +1,6 @@
+# Core dependencies for 3D mesh validation, repair, scaling, and printability analysis
+trimesh>=4.4.0
+numpy>=1.26.0
+scipy>=1.11.0
+# Optional fast quadric decimation (auto-falls back to vertex clustering if unavailable)
+fast-simplification>=0.1.7

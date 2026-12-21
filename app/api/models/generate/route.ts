@@ -3,12 +3,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
 import { requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import type { TargetDimensionsInput } from "@/lib/geometry/postprocess-types";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   compileAndSaveScultaModel,
   generateModelFromReference,
 } from "@/lib/sculta/generate-model";
 import { generateModelWithHfImageTo3d } from "@/lib/sculta/hf-image-to-3d";
+import {
+  generateConceptImageWithHf,
+  shouldPreferNeural3dForPrompt,
+} from "@/lib/sculta/hf-text-to-image";
 import { newStoredName, saveFile } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -64,6 +69,11 @@ export async function POST(request: NextRequest) {
     const llmConfigEntry = formData.get("llm_config");
     const engineEntry = formData.get("engine");
     const heightEntry = formData.get("target_height_mm");
+    const widthMmEntry = formData.get("width_mm");
+    const depthMmEntry = formData.get("depth_mm");
+    const heightMmEntry = formData.get("height_mm");
+    const proportionalEntry = formData.get("proportional");
+    const voxelFallbackEntry = formData.get("voxel_fallback");
 
     const prompt = typeof promptEntry === "string" ? promptEntry.trim() : "";
     const scultaPipe =
@@ -78,6 +88,36 @@ export async function POST(request: NextRequest) {
       Number.isFinite(parsedHeight) && parsedHeight >= 15 && parsedHeight <= 250
         ? parsedHeight
         : 80;
+
+    const parseOptionalDim = (entry: FormDataEntryValue | null): number | undefined => {
+      if (typeof entry !== "string" || entry.trim().length === 0) return undefined;
+      const val = Number.parseFloat(entry);
+      return Number.isFinite(val) && val >= 5 && val <= 500 ? val : undefined;
+    };
+
+    const widthMm = parseOptionalDim(widthMmEntry);
+    const depthMm = parseOptionalDim(depthMmEntry);
+    const explicitHeightMm = parseOptionalDim(heightMmEntry);
+    const proportional =
+      typeof proportionalEntry === "string"
+        ? proportionalEntry.toLowerCase() !== "false"
+        : true;
+    const enableVoxelFallback =
+      typeof voxelFallbackEntry === "string"
+        ? voxelFallbackEntry.toLowerCase() === "true"
+        : false;
+
+    const targetDimensions: TargetDimensionsInput | undefined =
+      widthMm !== undefined ||
+      depthMm !== undefined ||
+      explicitHeightMm !== undefined
+        ? {
+            width_mm: widthMm,
+            depth_mm: depthMm,
+            height_mm: explicitHeightMm,
+            proportional,
+          }
+        : undefined;
 
     let llmOverride: LlmOverride | undefined;
     // Base URL pada llm_config diakses server, jadi hanya penjual yang boleh mengisinya.
@@ -171,6 +211,8 @@ export async function POST(request: NextRequest) {
           : "model_sculta",
         referencePrompt: prompt || null,
         referenceImageUrl,
+        targetDimensions,
+        enableVoxelFallback,
       });
 
       return NextResponse.json(
@@ -196,19 +238,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (engineMode === "neural" && !imageBuffer) {
-      return NextResponse.json(
-        {
-          error: {
-            code: ERROR_CODES.VALIDATION_ERROR,
-            message:
-              "Mode Hunyuan3D Neural memerlukan gambar referensi (.png/.jpg/.webp). Untuk input teks saja, pilih Otomatis atau Sculta CAD.",
-          },
-        },
-        { status: 400 }
-      );
-    }
-
     let fallbackNotice: string | null = null;
     if (imageBuffer && (engineMode === "neural" || engineMode === "auto")) {
       try {
@@ -217,7 +246,9 @@ export async function POST(request: NextRequest) {
           imageMimeType: imageMimeType ?? "image/jpeg",
           prompt: prompt || undefined,
           referenceImageUrl,
-          targetHeightMm,
+          targetHeightMm: explicitHeightMm ?? targetHeightMm,
+          targetDimensions,
+          enableVoxelFallback,
         });
         return NextResponse.json(neuralResult, { status: 201 });
       } catch (neuralErr: unknown) {
@@ -230,6 +261,45 @@ export async function POST(request: NextRequest) {
             : "Layanan Image-to-3D sedang sibuk.";
         fallbackNotice = `Engine foto-ke-3D Hunyuan3D tidak tersedia saat ini, otomatis beralih ke Sculta CAD. (${reason})`;
       }
+    } else if (
+      !imageBuffer &&
+      prompt &&
+      (engineMode === "neural" ||
+        (engineMode === "auto" && shouldPreferNeural3dForPrompt(prompt)))
+    ) {
+      try {
+        const concept = await generateConceptImageWithHf({
+          prompt,
+          llmOverride,
+        });
+        referenceImageUrl = await saveFile(
+          newStoredName(concept.imageExt, "-concept"),
+          concept.imageBuffer
+        );
+        imageBuffer = concept.imageBuffer;
+        imageMimeType = concept.imageMimeType;
+
+        const neuralResult = await generateModelWithHfImageTo3d({
+          imageBuffer: concept.imageBuffer,
+          imageMimeType: concept.imageMimeType,
+          prompt,
+          referenceImageUrl,
+          targetHeightMm: explicitHeightMm ?? targetHeightMm,
+          targetDimensions,
+          enableVoxelFallback,
+          engineLabelPrefix: `${concept.providerLabel} → `,
+        });
+        return NextResponse.json(neuralResult, { status: 201 });
+      } catch (neuralErr: unknown) {
+        if (engineMode === "neural") {
+          throw neuralErr;
+        }
+        const reason =
+          neuralErr instanceof Error
+            ? neuralErr.message
+            : "Layanan Text-to-Image / Hunyuan3D sedang sibuk.";
+        fallbackNotice = `Pipeline AI artistik (Text-to-Image → Hunyuan3D) tidak tersedia saat ini, otomatis beralih ke Sculta CAD. (${reason})`;
+      }
     }
 
     const generated = await generateModelFromReference({
@@ -238,17 +308,47 @@ export async function POST(request: NextRequest) {
       imageMimeType,
       referenceImageUrl,
       llmOverride,
+      targetDimensions,
+      enableVoxelFallback,
     });
 
     return NextResponse.json(
       {
         ...generated,
-        engine_label: "Sculta CAD",
+        engine_label: generated.refined ? "Sculta CAD (Refined)" : "Sculta CAD",
         fallback_notice: fallbackNotice,
       },
       { status: 201 }
     );
   } catch (err: unknown) {
+    const errObj =
+      err && typeof err === "object"
+        ? (err as {
+            name?: unknown;
+            message?: unknown;
+            statusCode?: unknown;
+            url?: unknown;
+            responseBody?: unknown;
+          })
+        : null;
+    let host: string | undefined;
+    if (typeof errObj?.url === "string") {
+      try {
+        host = new URL(errObj.url).host;
+      } catch {
+        host = undefined;
+      }
+    }
+    console.error("[POST /api/models/generate]", {
+      name: errObj?.name,
+      message: errObj?.message,
+      statusCode: errObj?.statusCode,
+      host,
+      responseBody:
+        typeof errObj?.responseBody === "string"
+          ? errObj.responseBody.slice(0, 300)
+          : undefined,
+    });
     const { body, status } = toErrorResponse(err);
     return NextResponse.json(body, { status });
   }

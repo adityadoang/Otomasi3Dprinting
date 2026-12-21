@@ -8,7 +8,7 @@ export const AGENT_CONFIG = {
   maxSteps: 10,
   temperature: 0.2,
   requestTimeoutMs: 120_000,
-  scultaTimeoutMs: 120_000,
+  scultaTimeoutMs: 150_000,
 } as const;
 
 /** Batas waktu satu run agen; di atas ini run RUNNING dianggap terputus. */

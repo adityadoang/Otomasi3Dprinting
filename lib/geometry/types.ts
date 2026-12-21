@@ -1,3 +1,5 @@
+import type { PrintabilityReport } from "./postprocess-types";
+
 export type ModelFormat = "stl_ascii" | "stl_binary" | "obj";
 
 export type ParsedMesh = {
@@ -21,4 +23,6 @@ export type GeometryMetadata = {
   warnings: string[];
   /** Lebar relatif tiap lapisan dari bawah ke atas; hanya untuk gambar. */
   silhouette?: number[];
+  /** Laporan validasi, auto-repair, decimation, overhang, dan kelayakan cetak. */
+  printability?: PrintabilityReport;
 };

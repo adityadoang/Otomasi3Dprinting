@@ -1,13 +1,13 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { getFilamentProfile } from "@/lib/estimation/filament-profile";
-import { estimatePrint } from "@/lib/estimation/print-estimator";
 import { withReserve } from "@/lib/pricing/price-reserve";
 import { loadPricingSettings } from "@/lib/pricing/settings";
+import { estimateWithSlicer } from "@/lib/slicing/slicer-adapter";
 
 export const calculatePrintEstimate = tool({
   description:
-    "Menghitung gramasi filamen dan durasi cetak dari volume model, persentase infill, wall loops, material, dan jumlah unit. max_filament_grams dan max_print_minutes sudah termasuk cadangan.",
+    "Menghitung gramasi filamen dan durasi cetak dari volume model, persentase infill, wall loops, material, dan jumlah unit (memakai CLI slicer bila tersedia, atau fallback berbasis volume & densitas). max_filament_grams dan max_print_minutes sudah termasuk cadangan.",
   inputSchema: z.object({
     volume_cm3: z.number().positive(),
     material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"]),
@@ -35,7 +35,7 @@ export const calculatePrintEstimate = tool({
             ? "high"
             : "high";
 
-      const estimate = estimatePrint({
+      const estimate = await estimateWithSlicer({
         volume_cm3: input.volume_cm3,
         material_code: input.material_code,
         infill_percent: input.infill_percent,

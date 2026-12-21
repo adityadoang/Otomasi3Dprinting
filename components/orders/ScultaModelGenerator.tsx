@@ -6,15 +6,18 @@ import {
   CheckCircle2,
   Code2,
   Download,
+  History,
   ImagePlus,
   Loader2,
   RefreshCw,
   Box,
+  Sparkles,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -26,6 +29,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { getActiveLlmOverride } from "@/lib/client/llm-storage";
 import { shrinkImage } from "@/lib/client/upload-model";
+import type { PrintabilityReport } from "@/lib/geometry/postprocess-types";
 import { cn } from "@/lib/utils";
 
 export type GeneratedModelInfo = {
@@ -41,20 +45,28 @@ export type GeneratedModelInfo = {
   engine_label?: string;
   fallback_notice?: string | null;
   attempts?: number;
+  version?: number;
+  parent_file_id?: string | null;
+  revision_instruction?: string | null;
+  revision_mode?: "instant_postprocess" | "sculta_patch" | "neural_regen";
+  change_summary?: string | null;
   geometry_metadata: {
     triangle_count: number;
     volume_cm3: number;
     bounding_box_mm: { x: number; y: number; z: number };
     is_watertight: boolean;
+    warnings?: string[];
+    printability?: PrintabilityReport;
   };
+  printability?: PrintabilityReport;
 };
 
 type EngineSelection = "auto" | "neural" | "sculta";
 
 const ENGINE_LABELS: Record<EngineSelection, string> = {
-  auto: "Pilih otomatis",
-  neural: "Dari foto, mirip aslinya (Hunyuan3D)",
-  sculta: "Dari teks, ukuran tepat (Sculta)",
+  auto: "Pilih otomatis (CAD presisi / AI artistik)",
+  neural: "AI Artistik — dari foto atau teks (Hunyuan3D)",
+  sculta: "CAD Presisi mm (Sculta)",
 };
 
 const TARGET_HEIGHT_OPTIONS = ["50", "80", "100", "120"] as const;
@@ -71,6 +83,10 @@ const QUICK_PROMPTS = [
   {
     label: "Casing / Kotak Berongga",
     text: "Kotak casing elektronik ukuran 70x45x25 mm sudut bevel membulat, berongga di bagian atas dengan ketebalan dinding 2.5 mm",
+  },
+  {
+    label: "Figur Kucing Astronot",
+    text: "Figur patung kucing chibi duduk memakai helm astronot kecil, pose solid untuk pajangan 3D print",
   },
 ];
 
@@ -91,12 +107,20 @@ export function ScultaModelGenerator({
   const [prompt, setPrompt] = useState("");
   const [engineMode, setEngineMode] = useState<EngineSelection>("auto");
   const [targetHeightMm, setTargetHeightMm] = useState<string>("80");
+  const [widthMm, setWidthMm] = useState<string>("");
+  const [depthMm, setDepthMm] = useState<string>("");
+  const [heightMm, setHeightMm] = useState<string>("");
+  const [proportionalScale, setProportionalScale] = useState<boolean>(true);
   const [refImage, setRefImage] = useState<File | null>(null);
   const [refPreviewUrl, setRefPreviewUrl] = useState<string | null>(null);
   const [editablePipe, setEditablePipe] = useState("");
   const [showCode, setShowCode] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRecompiling, setIsRecompiling] = useState(false);
+  const [isRevising, setIsRevising] = useState(false);
+  const [revisionInput, setRevisionInput] = useState("");
+  const [versions, setVersions] = useState<GeneratedModelInfo[]>([]);
+  const [activeVersionIdx, setActiveVersionIdx] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   function handleSelectImage(file: File | undefined) {
@@ -144,6 +168,10 @@ export function ScultaModelGenerator({
     }
     formData.append("engine", engineMode);
     formData.append("target_height_mm", targetHeightMm);
+    if (widthMm.trim()) formData.append("width_mm", widthMm.trim());
+    if (depthMm.trim()) formData.append("depth_mm", depthMm.trim());
+    if (heightMm.trim()) formData.append("height_mm", heightMm.trim());
+    formData.append("proportional", String(proportionalScale));
     if (options.scultaPipeOverride) {
       formData.append("sculta_pipe", options.scultaPipeOverride);
     }
@@ -182,10 +210,14 @@ export function ScultaModelGenerator({
 
     try {
       const data = await callGenerateApi({});
-      setEditablePipe(data.sculta_pipe ?? "");
-      onGenerated(data, prompt.trim());
+      const v1: GeneratedModelInfo = { ...data, version: data.version ?? 1 };
+      setVersions([v1]);
+      setActiveVersionIdx(0);
+      setRevisionInput("");
+      setEditablePipe(v1.sculta_pipe ?? "");
+      onGenerated(v1, prompt.trim());
       toast.success(
-        `Model 3D "${data.original_name}" selesai dibuat.`
+        `Model 3D "${v1.original_name}" selesai dibuat.`
       );
     } catch (err: unknown) {
       const msg =
@@ -209,9 +241,22 @@ export function ScultaModelGenerator({
       const data = await callGenerateApi({
         scultaPipeOverride: editablePipe.trim(),
       });
-      setEditablePipe(data.sculta_pipe ?? "");
-      onGenerated(data, prompt.trim());
-      toast.success("Model dibuat ulang.");
+      const currentList = versions.length > 0 ? versions : generated ? [generated] : [];
+      const nextVersionNum = currentList.length + 1;
+      const nextItem: GeneratedModelInfo = {
+        ...data,
+        version: nextVersionNum,
+        parent_file_id: generated?.file_id ?? null,
+        revision_instruction: "Edit kode Sculta manual",
+        revision_mode: "sculta_patch",
+        change_summary: "Kompilasi ulang dari kode Sculta-Pipe yang diubah manual",
+      };
+      const nextList = [...currentList, nextItem];
+      setVersions(nextList);
+      setActiveVersionIdx(nextList.length - 1);
+      setEditablePipe(nextItem.sculta_pipe ?? "");
+      onGenerated(nextItem, prompt.trim());
+      toast.success(`Versi v${nextVersionNum} dibuat ulang dari kode.`);
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Gagal mengompilasi ulang kode.";
@@ -222,7 +267,106 @@ export function ScultaModelGenerator({
     }
   }
 
-  const showHeightSelector = refImage !== null || engineMode === "neural";
+  function handleSelectVersion(idx: number) {
+    const list = versions.length > 0 ? versions : generated ? [generated] : [];
+    const target = list[idx];
+    if (!target) return;
+    setActiveVersionIdx(idx);
+    setEditablePipe(target.sculta_pipe ?? "");
+    setErrorMsg(null);
+    onGenerated(target, prompt.trim());
+  }
+
+  async function handleRevise(
+    instructionOverride?: string,
+    options?: { voxelFallback?: boolean }
+  ) {
+    if (!generated) return;
+    const instruction = (instructionOverride ?? revisionInput).trim();
+    if (!instruction && !options?.voxelFallback) {
+      setErrorMsg("Masukkan instruksi revisi atau pilih salah satu saran cepat.");
+      return;
+    }
+
+    setErrorMsg(null);
+    setIsRevising(true);
+
+    const currentList = versions.length > 0 ? versions : [generated];
+    const currentVersionNum = generated.version ?? currentList.length;
+    const history = currentList
+      .filter((v) => v.revision_instruction)
+      .map((v, i) => ({
+        version: v.version ?? i + 1,
+        instruction: v.revision_instruction ?? "",
+        mode: v.revision_mode,
+      }));
+
+    try {
+      const parsedW = widthMm.trim() ? Number.parseFloat(widthMm) : undefined;
+      const parsedD = depthMm.trim() ? Number.parseFloat(depthMm) : undefined;
+      const parsedH = heightMm.trim() ? Number.parseFloat(heightMm) : undefined;
+
+      const payload: Record<string, unknown> = {
+        base_file_id: generated.file_id,
+        base_stl_url: generated.stl_url,
+        base_original_name: generated.original_name,
+        base_sculta_pipe: editablePipe.trim() || generated.sculta_pipe || null,
+        base_prompt: prompt.trim() || null,
+        base_engine:
+          (editablePipe.trim() || generated.sculta_pipe) ? "sculta" : "neural",
+        base_bounding_box_mm: generated.geometry_metadata.bounding_box_mm,
+        base_printability:
+          generated.printability ?? generated.geometry_metadata.printability ?? null,
+        revision_instruction: instruction,
+        current_version: currentVersionNum,
+        history,
+        proportional: proportionalScale,
+        ...(options?.voxelFallback ? { voxel_fallback: true } : {}),
+        ...(parsedW && parsedW >= 5 && parsedW <= 500 ? { width_mm: parsedW } : {}),
+        ...(parsedD && parsedD >= 5 && parsedD <= 500 ? { depth_mm: parsedD } : {}),
+        ...(parsedH && parsedH >= 5 && parsedH <= 500 ? { height_mm: parsedH } : {}),
+      };
+
+      const llmOverride = getActiveLlmOverride();
+      if (llmOverride) {
+        payload.llm_config = llmOverride;
+      }
+
+      const res = await fetch("/api/models/revise", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await res.json()) as GeneratedModelInfo & {
+        error?: { message?: string };
+      };
+      if (!res.ok || !data.file_id) {
+        throw new Error(data.error?.message ?? "Gagal merevisi model 3D.");
+      }
+
+      const nextList = [...currentList, data];
+      setVersions(nextList);
+      setActiveVersionIdx(nextList.length - 1);
+      setEditablePipe(data.sculta_pipe ?? "");
+      if (!instructionOverride) {
+        setRevisionInput("");
+      }
+      onGenerated(data, prompt.trim());
+      toast.success(
+        `Revisi v${data.version ?? nextList.length} selesai (${data.revision_mode === "instant_postprocess" ? "instan" : data.revision_mode === "sculta_patch" ? "Sculta CAD" : "AI Artistik"}).`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal merevisi model 3D.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setIsRevising(false);
+    }
+  }
+
+  const showHeightSelector = refImage !== null || engineMode !== "sculta";
 
   return (
     <div className="space-y-5">
@@ -274,6 +418,73 @@ export function ScultaModelGenerator({
             </Select>
           </div>
         )}
+
+        <div className="space-y-2 rounded-lg border border-neutral-200 bg-neutral-50/70 p-3 sm:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label className="text-xs font-medium text-neutral-700">
+              Dimensi target eksplisit (opsional, mm)
+            </Label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-600">
+              <input
+                type="checkbox"
+                checked={proportionalScale}
+                onChange={(e) => setProportionalScale(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-neutral-300"
+              />
+              <span>Skala proporsional</span>
+            </label>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div className="space-y-1">
+              <Label htmlFor="dim-width" className="text-[11px] text-muted-foreground">
+                Lebar (X)
+              </Label>
+              <Input
+                id="dim-width"
+                type="number"
+                min={5}
+                max={500}
+                step="0.5"
+                value={widthMm}
+                onChange={(e) => setWidthMm(e.target.value)}
+                placeholder="Auto"
+                className="h-8 bg-white text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="dim-depth" className="text-[11px] text-muted-foreground">
+                Kedalaman (Y)
+              </Label>
+              <Input
+                id="dim-depth"
+                type="number"
+                min={5}
+                max={500}
+                step="0.5"
+                value={depthMm}
+                onChange={(e) => setDepthMm(e.target.value)}
+                placeholder="Auto"
+                className="h-8 bg-white text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="dim-height" className="text-[11px] text-muted-foreground">
+                Tinggi (Z)
+              </Label>
+              <Input
+                id="dim-height"
+                type="number"
+                min={5}
+                max={500}
+                step="0.5"
+                value={heightMm}
+                onChange={(e) => setHeightMm(e.target.value)}
+                placeholder="Auto"
+                className="h-8 bg-white text-xs"
+              />
+            </div>
+          </div>
+        </div>
       </div>
 
       <div className="space-y-1.5">
@@ -371,9 +582,9 @@ export function ScultaModelGenerator({
           )}
           <span>
             {isGenerating
-              ? refImage && engineMode !== "sculta"
-                ? "Membuat model dari foto, sekitar satu menit"
-                : "Membuat model"
+              ? refImage || engineMode === "neural"
+                ? "Membuat model 3D AI (sekitar 1 menit)..."
+                : "Merancang & menyempurnakan model 3D..."
               : generated
                 ? "Buat ulang model"
                 : "Buat model 3D"}
@@ -388,6 +599,9 @@ export function ScultaModelGenerator({
             onClick={() => {
               onClear();
               setEditablePipe("");
+              setVersions([]);
+              setActiveVersionIdx(0);
+              setRevisionInput("");
             }}
           >
             Hapus model
@@ -404,8 +618,101 @@ export function ScultaModelGenerator({
         </div>
       )}
 
-      {generated && (
+      {generated && (() => {
+        const report =
+          generated.printability ?? generated.geometry_metadata.printability;
+        const versionList = versions.length > 0 ? versions : [generated];
+        const prevVersion =
+          activeVersionIdx > 0 ? versionList[activeVersionIdx - 1] : null;
+        const volDelta = prevVersion
+          ? Math.round(
+              (generated.geometry_metadata.volume_cm3 -
+                prevVersion.geometry_metadata.volume_cm3) *
+                1000
+            ) / 1000
+          : null;
+        const hasSculta = Boolean(editablePipe.trim() || generated.sculta_pipe);
+
+        const quickChips: Array<{
+          label: string;
+          instruction: string;
+          voxelFallback?: boolean;
+        }> = [];
+        if (report?.exceeds_build_plate) {
+          quickChips.push({
+            label: "Kecilkan agar muat build plate",
+            instruction: "Kecilkan agar muat build plate",
+          });
+        }
+        if (report?.repair.needs_remesh_or_thickening) {
+          quickChips.push({
+            label: "Perbaiki (Voxel Remesh)",
+            instruction: "Perbaiki mesh dengan voxel remesh",
+            voxelFallback: true,
+          });
+        }
+        if (report?.overhang.needs_supports) {
+          quickChips.push({
+            label: "Kurangi overhang & alas datar",
+            instruction: "Kurangi overhang ekstrem dan pastikan alas datar di Z=0",
+          });
+        }
+        quickChips.push(
+          { label: "Perbesar 20%", instruction: "Perbesar 20%" },
+          { label: "Perkecil 20%", instruction: "Perkecil 20%" }
+        );
+        if (hasSculta) {
+          quickChips.push(
+            { label: "Haluskan sudut (bevel)", instruction: "Haluskan semua sudut utama dengan bevel yang lebih mulus" },
+            { label: "Tebalkan dinding +1 mm", instruction: "Tebalkan ketebalan dinding utama sebesar 1 mm" }
+          );
+        }
+
+        return (
         <div className="space-y-3 rounded-xl bg-neutral-100 p-4">
+          {versionList.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-neutral-200 pb-2.5">
+              <span className="inline-flex items-center gap-1 pr-1 text-[11px] font-medium text-neutral-600">
+                <History className="h-3.5 w-3.5" />
+                Versi:
+              </span>
+              {versionList.map((v, idx) => {
+                const vLabel = `v${v.version ?? idx + 1}`;
+                const isActive = idx === activeVersionIdx;
+                return (
+                  <button
+                    key={`${v.file_id}-${idx}`}
+                    type="button"
+                    onClick={() => handleSelectVersion(idx)}
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                      isActive
+                        ? "bg-neutral-900 text-white"
+                        : "border bg-white text-neutral-700 hover:bg-neutral-50"
+                    )}
+                  >
+                    {vLabel}
+                  </button>
+                );
+              })}
+              {volDelta !== null && (
+                <span className="ml-auto font-mono text-[11px] text-neutral-600">
+                  Δ Vol: {volDelta >= 0 ? "+" : ""}
+                  {volDelta} cm³
+                </span>
+              )}
+            </div>
+          )}
+
+          {generated.change_summary && (
+            <div className="rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-[11px] text-neutral-700">
+              <span className="font-semibold text-neutral-900">
+                v{generated.version ?? activeVersionIdx + 1}:
+              </span>{" "}
+              {generated.change_summary}
+            </div>
+          )}
+
           {generated.fallback_notice && (
             <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -424,9 +731,31 @@ export function ScultaModelGenerator({
                   {generated.engine_label}
                 </Badge>
               )}
-              {generated.geometry_metadata.is_watertight && (
-                <Badge className="bg-emerald-600 text-[10px] text-white">
-                  Mesh tertutup rapat
+              {report ? (
+                <Badge
+                  className={cn(
+                    "text-[10px] text-white",
+                    report.is_printable ? "bg-emerald-600" : "bg-amber-600"
+                  )}
+                >
+                  {report.is_printable ? "Siap Cetak" : "Perlu Perhatian"}
+                </Badge>
+              ) : (
+                generated.geometry_metadata.is_watertight && (
+                  <Badge className="bg-emerald-600 text-[10px] text-white">
+                    Mesh tertutup rapat
+                  </Badge>
+                )
+              )}
+              {report?.repair.auto_repaired && (
+                <Badge variant="outline" className="bg-white text-[10px]">
+                  Auto-Repaired
+                </Badge>
+              )}
+              {report?.decimation.decimated && (
+                <Badge variant="outline" className="bg-white text-[10px]">
+                  Decimated {report.decimation.triangles_before.toLocaleString("id-ID")}→
+                  {report.decimation.triangles_after.toLocaleString("id-ID")}
                 </Badge>
               )}
             </div>
@@ -471,6 +800,42 @@ export function ScultaModelGenerator({
             </div>
           </div>
 
+          {report && (report.warnings.length > 0 || report.recommended_actions.length > 0) && (
+            <div className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50/90 p-2.5 text-[11px] text-amber-900">
+              <div className="font-semibold">
+                Catatan Kelayakan Cetak ({report.processor === "python_trimesh" ? "trimesh" : "TS"})
+              </div>
+              {report.warnings.map((w, idx) => (
+                <div key={`w-${idx}`}>• {w}</div>
+              ))}
+              {report.recommended_actions.length > 0 && (
+                <div className="pt-1 text-amber-800">
+                  <span className="font-medium">Saran:</span>{" "}
+                  {report.recommended_actions.join(" ")}
+                </div>
+              )}
+            </div>
+          )}
+
+          {generated.reference_image_url && !refImage && (
+            <div className="flex items-center gap-3 rounded-md border bg-white p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element -- URL gambar konsep hasil Text-to-Image */}
+              <img
+                src={generated.reference_image_url}
+                alt="Gambar konsep AI untuk Hunyuan3D"
+                className="h-12 w-12 shrink-0 rounded border object-cover"
+              />
+              <div className="text-[11px] text-neutral-600">
+                <div className="font-medium text-neutral-800">
+                  Gambar konsep AI yang dipakai Hunyuan3D
+                </div>
+                <div>
+                  Dibuat otomatis dari teks sebelum direkonstruksi ke mesh 3D.
+                </div>
+              </div>
+            </div>
+          )}
+
           {isSeller && editablePipe.trim().length > 0 && (
             <div>
               <button
@@ -500,7 +865,7 @@ export function ScultaModelGenerator({
                       size="xs"
                       variant="outline"
                       onClick={handleRecompile}
-                      disabled={isRecompiling}
+                      disabled={isRecompiling || isRevising}
                       className="gap-1.5"
                     >
                       {isRecompiling ? (
@@ -515,8 +880,67 @@ export function ScultaModelGenerator({
               )}
             </div>
           )}
+
+          <div className="space-y-2.5 rounded-lg border border-neutral-200 bg-white p-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900">
+              <Sparkles className="h-3.5 w-3.5 text-neutral-700" />
+              <span>Revisi model ini (v{generated.version ?? activeVersionIdx + 1})</span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {quickChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  disabled={isRevising || isGenerating || isRecompiling}
+                  onClick={() =>
+                    void handleRevise(chip.instruction, {
+                      voxelFallback: chip.voxelFallback,
+                    })
+                  }
+                  className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            <Textarea
+              rows={2}
+              value={revisionInput}
+              onChange={(e) => setRevisionInput(e.target.value)}
+              placeholder={
+                hasSculta
+                  ? "Contoh: tebalkan dinding jadi 4 mm, geser lubang 2 mm ke kiri, atau perbesar 20%"
+                  : "Contoh: perbesar tinggi jadi 120 mm, tambahkan alas datar, atau perbaiki mesh"
+              }
+              className="text-xs"
+              disabled={isRevising}
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                Skala & repair instan (~2 dtk) • Ubah bentuk otomatis jadi versi baru
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isRevising || isGenerating || isRecompiling}
+                onClick={() => void handleRevise()}
+                className="gap-1.5"
+              >
+                {isRevising ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>{isRevising ? "Merevisi..." : "Terapkan revisi"}</span>
+              </Button>
+            </div>
+          </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
