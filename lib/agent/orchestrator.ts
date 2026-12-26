@@ -5,6 +5,7 @@ import {
   type Tool,
   type ToolExecutionOptions,
 } from "ai";
+import { forSeller } from "@/lib/customers/privacy";
 import { db } from "@/lib/db";
 import { toWibIso } from "@/lib/utils/time";
 import { AGENT_CONFIG, resolveModel, resolveTemperature } from "./config";
@@ -123,7 +124,7 @@ export async function runAgent(params: {
 
   const orderContext = {
     order_code: order.order_code,
-    customer_name: order.customer.name,
+    customer_name: forSeller(order.customer).name,
     material_code: order.material_code,
     requested_color: order.color_request ?? order.color_name,
     quantity: order.quantity,

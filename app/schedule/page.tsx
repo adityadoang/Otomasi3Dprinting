@@ -155,7 +155,9 @@ export default async function SchedulePage({
                       <span className="text-sm text-neutral-600">
                         {work.progress === null
                           ? "Mengantre"
-                          : `${work.progress}%`}
+                          : work.late
+                            ? "Terlambat"
+                            : `${work.progress}%`}
                       </span>
                     </Link>
                   </li>

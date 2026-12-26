@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { OrderForm } from "@/components/orders/OrderForm";
 import { requirePageUser } from "@/lib/auth/current-user";
+import { forSeller } from "@/lib/customers/privacy";
 import { listReadyPrinters } from "@/lib/printers/service";
-import { listCustomers, listFilaments } from "@/lib/queries";
+import { listCustomers, listFilamentOptions } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Pesan cetakan" };
@@ -12,14 +13,14 @@ export default async function NewOrderPage() {
   const isSeller = user.role === "SELLER";
   const [customers, filaments, readyPrinters] = await Promise.all([
     listCustomers(),
-    listFilaments(),
+    listFilamentOptions(),
     listReadyPrinters(),
   ]);
   return (
     <OrderForm
       customers={
         isSeller
-          ? customers
+          ? customers.map(forSeller)
           : customers.filter((c) => c.id === user.customer_id)
       }
       filaments={filaments}

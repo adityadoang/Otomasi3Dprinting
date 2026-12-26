@@ -3,9 +3,8 @@
 import { useRef, useState } from "react";
 import { FileBox, Upload } from "lucide-react";
 import { pillOutline } from "@/components/shared/ui";
+import { MAX_UPLOAD_BYTES } from "@/lib/files/limits";
 import { cn } from "@/lib/utils";
-
-const MAX_BYTES = 20 * 1024 * 1024;
 
 function validateModelFile(file: File): string | null {
   if (!/\.(stl|obj)$/i.test(file.name)) {
@@ -14,7 +13,7 @@ function validateModelFile(file: File): string | null {
   if (file.size <= 0) {
     return "File model 3D kosong.";
   }
-  if (file.size > MAX_BYTES) {
+  if (file.size > MAX_UPLOAD_BYTES) {
     return "Ukuran file melebihi 20 MB.";
   }
   return null;

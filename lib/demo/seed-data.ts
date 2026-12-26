@@ -274,6 +274,18 @@ export async function resetDemoData(
         setup_overhead_min: 10,
       },
       {
+        material_code: MaterialCode.PLA,
+        brand: "eSUN",
+        color_name: "Biru",
+        color_hex: "#1590E0",
+        stock_grams: 1000,
+        reserved_grams: 0,
+        price_per_spool_idr: 165000,
+        density_g_cm3: 1.24,
+        time_factor_min_per_gram: 3,
+        setup_overhead_min: 10,
+      },
+      {
         material_code: MaterialCode.PETG,
         brand: "Polymaker",
         color_name: "Transparan",
@@ -392,7 +404,7 @@ export async function resetDemoData(
       post_processing: PostProcessing.NONE,
       deadline: wibDaysFromNow(30, 12),
       notes: "Miniatur tabletop, mohon detail tinggi.",
-      status: OrderStatus.PROCESSING,
+      status: OrderStatus.DRAFT,
     },
   });
 

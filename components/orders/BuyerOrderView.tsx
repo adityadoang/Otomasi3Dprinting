@@ -319,13 +319,20 @@ export function BuyerOrderView({
                   />
                 </div>
                 <div className="sm:w-48">
-                  <p className="text-5xl font-semibold tracking-tight sm:text-6xl">
-                    {order.progress}%
+                  <p
+                    className={cn(
+                      "font-semibold tracking-tight",
+                      order.overdue ? "text-3xl" : "text-5xl sm:text-6xl"
+                    )}
+                  >
+                    {order.overdue ? "Hampir selesai" : `${order.progress}%`}
                   </p>
                   <p className="mt-1 text-sm text-neutral-600">
-                    {order.quantity > 1
-                      ? `Buah ke-${currentUnit(order.progress, order.quantity)} dari ${order.quantity}`
-                      : "Perkiraan kemajuan cetak"}
+                    {order.overdue
+                      ? "Lewat dari perkiraan, menunggu penjual menutup cetakan"
+                      : order.quantity > 1
+                        ? `Buah ke-${currentUnit(order.progress, order.quantity)} dari ${order.quantity}`
+                        : "Perkiraan kemajuan cetak"}
                   </p>
                   <p className="mt-0.5 text-xs text-ink-soft">
                     Perkiraan dari waktu mulai, pukul{" "}

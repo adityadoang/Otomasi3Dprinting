@@ -87,9 +87,18 @@ function PrintingCard({ order }: { order: BuyerOrderCard }) {
           />
         </div>
         <div className="sm:w-40">
-          <p className="text-5xl font-semibold tracking-tight">{percent}%</p>
+          <p
+            className={cn(
+              "font-semibold tracking-tight",
+              order.overdue ? "text-3xl" : "text-5xl"
+            )}
+          >
+            {order.overdue ? "Hampir selesai" : `${percent}%`}
+          </p>
           <p className="mt-1 text-sm text-neutral-600">
-            Perkiraan kemajuan cetak
+            {order.overdue
+              ? "Lewat dari perkiraan, menunggu penjual menutup cetakan"
+              : "Perkiraan kemajuan cetak"}
           </p>
         </div>
       </div>

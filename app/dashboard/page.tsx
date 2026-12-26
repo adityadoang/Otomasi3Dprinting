@@ -73,7 +73,11 @@ function PrintingJob({ work }: { work: ScheduledWork }) {
       </div>
       <div className="mt-4 flex items-baseline justify-between gap-2">
         <p className="text-2xl font-semibold">
-          {work.progress !== null ? `${percent}%` : "Menunggu durasi"}
+          {work.progress === null
+            ? "Menunggu durasi"
+            : work.late
+              ? "Perlu ditutup"
+              : `${percent}%`}
         </p>
         <p className="text-xs text-neutral-600">
           {work.quantity > 1

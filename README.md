@@ -47,6 +47,7 @@ Next.js 15, React 19, TypeScript, Tailwind CSS 4, shadcn/ui, Prisma 6 dan Postgr
 - Node.js 22 atau lebih baru
 - Database PostgreSQL (lokal atau layanan seperti Neon)
 - API key Gemini, OpenAI, atau layanan yang kompatibel dengan OpenAI
+- Python 3.10 atau lebih baru, tidak wajib. Dipakai untuk memeriksa dan memperbaiki mesh hasil teks atau foto ke 3D. Tanpa Python, aplikasi memakai pemeriksaan bawaan yang lebih sederhana dan 2 tes `postprocess-pipeline` gagal
 
 ## Environment variables
 
@@ -64,7 +65,8 @@ Salin `.env.example` menjadi `.env`, lalu isi. Di Vercel, isi lewat dashboard En
 | `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY`, `CUSTOM_LLM_MODEL` | Salah satu LLM | Alternatif kompatibel OpenAI, didahulukan bila ketiganya terisi. Ollama atau server LLM sendiri hanya bisa diisi di sini, tidak lewat menu di aplikasi |
 | `MIDTRANS_SERVER_KEY` | Tidak | Server key **sandbox** Midtrans. Bila kosong dan mode demo aktif, pembayaran memakai halaman simulasi |
 | `HF_TOKEN` | Tidak | Menambah kuota foto ke 3D di Hugging Face |
-| `DEMO_MODE_ENABLED` | Tidak | `false` mematikan halaman demo dan simulasi pembayaran |
+| `PYTHON_BIN` | Tidak | Lokasi Python untuk pemeriksaan mesh. Bawaan `python` |
+| `DEMO_MODE_ENABLED` | Tidak | Bawaan `true`. Di mode demo, nama dan nomor pendaftar disamarkan dari akun penjual karena akunnya dipakai bersama. `false` menampilkannya lengkap, serta mematikan halaman demo dan simulasi pembayaran |
 
 Membuat `AUTH_SECRET`:
 
@@ -80,6 +82,14 @@ npm run db:migrate
 npm run db:seed
 npm run dev
 ```
+
+Untuk pemeriksaan mesh dengan Python:
+
+```bash
+python -m pip install -r scripts/requirements-mesh.txt
+```
+
+Bila Python ada di lokasi lain, isi `PYTHON_BIN` di `.env` dengan alamat lengkapnya.
 
 Buka http://localhost:3000.
 

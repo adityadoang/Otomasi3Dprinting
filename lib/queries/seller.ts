@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { isRunAbandoned } from "@/lib/agent/start-order-agent";
+import { forSeller } from "@/lib/customers/privacy";
 import { db } from "@/lib/db";
 import { wibDaysFromNow } from "@/lib/utils/wib-days";
 import { REFILL_LIMIT_GRAMS } from "@/lib/inventory/filaments";
@@ -17,7 +18,7 @@ const workInclude = {
   },
   order: {
     include: {
-      customer: { select: { name: true } },
+      customer: { select: { name: true, is_synthetic: true } },
       model_file: {
         select: { original_name: true, geometry_metadata: true },
       },
@@ -41,7 +42,7 @@ function describeWork(work: Work, hex: Map<string, string>) {
     order_id: order.id,
     order_code: order.order_code,
     title: order.model_file?.original_name ?? order.order_code,
-    customer_name: order.customer.name,
+    customer_name: forSeller(order.customer).name,
     quantity: order.quantity,
     printer_id: work.printer_id,
     printer_name: work.printer.name,
@@ -80,7 +81,7 @@ export async function getSellerDashboard() {
       db.order.findMany({
         where: { status: { notIn: ["COMPLETED", "CANCELLED"] } },
         include: {
-          customer: { select: { name: true } },
+          customer: { select: { name: true, is_synthetic: true } },
           model_file: { select: { original_name: true } },
           refund: true,
           schedules: {
@@ -126,7 +127,7 @@ export async function getSellerDashboard() {
     const base = {
       order_id: order.id,
       title: order.model_file?.original_name ?? order.order_code,
-      detail: `${order.customer.name}, ${order.quantity} buah`,
+      detail: `${forSeller(order.customer).name}, ${order.quantity} buah`,
       price_idr: null,
       start_at: null,
     };

@@ -20,6 +20,15 @@ export function printProgress(
   return Math.round(Math.min(0.99, Math.max(0, elapsed / minutes)) * 100);
 }
 
+/** Lewat dari perkiraan, tetapi penjual belum menutup cetakannya. */
+export function isPrintOverdue(
+  startedAt: Date | string,
+  minutes: number,
+  now = Date.now()
+): boolean {
+  return now >= new Date(startedAt).getTime() + minutes * 60_000;
+}
+
 /** Buah yang sedang dikerjakan bila dicetak satu per satu. */
 export function currentUnit(percent: number, quantity: number): number {
   return Math.min(quantity, Math.floor((percent / 100) * quantity) + 1);

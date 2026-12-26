@@ -61,7 +61,7 @@ export type FilamentOption = {
   material_code: string;
   color_name: string;
   color_hex: string;
-  available_grams: number;
+  in_stock: boolean;
   printable: boolean;
 };
 
@@ -215,7 +215,7 @@ export function OrderForm({
   }, []);
 
   const colors = filaments.filter((f) => f.material_code === materialCode);
-  const inStock = colors.filter((f) => f.available_grams >= 1);
+  const inStock = colors.filter((f) => f.in_stock);
   const wantsOther = chosenColor === OTHER_COLOR && inStock.length > 0;
   const filament = wantsOther
     ? undefined
@@ -513,8 +513,8 @@ export function OrderForm({
                   ...colors.map((option) => ({
                   value: option.color_name,
                   label: option.color_name,
-                  note: option.available_grams < 1 ? "Stok habis" : undefined,
-                  disabled: option.available_grams < 1,
+                  note: option.in_stock ? undefined : "Stok habis",
+                  disabled: !option.in_stock,
                   image: (
                     <Spool
                       material={option.material_code}

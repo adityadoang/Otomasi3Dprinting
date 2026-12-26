@@ -3,14 +3,17 @@ import { parseBody } from "@/lib/api/parse";
 import { requireSeller, requireUser } from "@/lib/auth/current-user";
 import { toErrorResponse } from "@/lib/errors";
 import { addFilament, newFilamentSchema } from "@/lib/inventory/filaments";
-import { listFilaments } from "@/lib/queries";
+import { listFilamentOptions, listFilaments } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    await requireUser();
-    const items = await listFilaments();
+    const user = await requireUser();
+    const items =
+      user.role === "SELLER"
+        ? await listFilaments()
+        : await listFilamentOptions();
     return NextResponse.json({ items });
   } catch (err: unknown) {
     const { body, status } = toErrorResponse(err);

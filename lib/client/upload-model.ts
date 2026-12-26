@@ -1,5 +1,8 @@
 import { upload } from "@vercel/blob/client";
 
+// Cukup untuk file 20 MB di koneksi sekitar 1 Mbps.
+const UPLOAD_TIMEOUT_MS = 4 * 60_000;
+
 type UploadResponse = { file_id?: string; error?: { message?: string } };
 
 async function readFileId(res: Response): Promise<string> {
@@ -41,9 +44,18 @@ export async function uploadModelFile(file: File): Promise<string> {
 
   const formData = new FormData();
   formData.append("file", file);
-  return readFileId(
-    await fetch("/api/files", { method: "POST", body: formData })
-  );
+  const res = await fetch("/api/files", {
+    method: "POST",
+    body: formData,
+    signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+  }).catch((err: unknown) => {
+    throw new Error(
+      err instanceof DOMException && err.name === "TimeoutError"
+        ? "Unggahan terlalu lama tanpa jawaban. Periksa koneksi, lalu coba lagi."
+        : "Koneksi terputus saat mengunggah. Coba lagi."
+    );
+  });
+  return readFileId(res);
 }
 
 const MAX_IMAGE_SIDE = 1600;

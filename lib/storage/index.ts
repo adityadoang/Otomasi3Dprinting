@@ -37,6 +37,22 @@ export function getStorageMode(): StorageMode {
   return "local";
 }
 
+/** Tempat hasil model sebelum dipindah ke .uploads. Hanya dibaca. */
+function legacyDir(): string {
+  return path.resolve(process.cwd(), "public", "uploads");
+}
+
+async function readIfExists(file: string) {
+  try {
+    return new Uint8Array(await fs.readFile(file));
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+
 function localDir(): string {
   return path.resolve(process.cwd(), ".uploads");
 }
@@ -88,14 +104,10 @@ export async function openFile(
     const result = await get(toBlobPathname(name), { access: "private" });
     return result?.statusCode === 200 ? result.stream : null;
   }
-  try {
-    return new Uint8Array(await fs.readFile(path.join(localDir(), name)));
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return null;
-    }
-    throw err;
-  }
+  return (
+    (await readIfExists(path.join(localDir(), name))) ??
+    readIfExists(path.join(legacyDir(), name))
+  );
 }
 
 export async function readFileByName(name: string): Promise<Buffer | null> {

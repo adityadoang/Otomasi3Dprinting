@@ -1,6 +1,7 @@
 import type { OrderStatus } from "@prisma/client";
 import { z } from "zod";
 import { isRunAbandoned } from "@/lib/agent/start-order-agent";
+import { forSeller } from "@/lib/customers/privacy";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { downPaymentOf, paidTotal } from "@/lib/payments/balance";
@@ -12,7 +13,11 @@ import { findSlotConflict } from "@/lib/scheduling/slot-conflict";
 import { ratesFor } from "@/lib/pricing/cost-calculator";
 import { loadPricingSettings } from "@/lib/pricing/settings";
 import { explainQuote } from "@/lib/quotations/compute-quote";
-import { buyerProgressDuration, printProgress } from "@/lib/utils/progress";
+import {
+  buyerProgressDuration,
+  isPrintOverdue,
+  printProgress,
+} from "@/lib/utils/progress";
 import { addMinutes } from "@/lib/utils/time";
 
 export function colorKey(item: { material_code: string; color_name: string }) {
@@ -55,7 +60,7 @@ export async function listOrders(
     db.order.findMany({
       where: { status: statusFilter, customer_id: customerId },
       include: {
-        customer: { select: { name: true } },
+        customer: { select: { name: true, is_synthetic: true } },
         model_file: { select: { original_name: true } },
         payments: { select: { status: true, kind: true } },
         quotations: {
@@ -96,7 +101,9 @@ export async function listOrders(
           : paid.length === 1 && paid[0].kind === "DOWN_PAYMENT"
             ? "DP 50%"
             : "Lunas",
-      customer_name: order.customer.name,
+      customer_name: customerId
+        ? order.customer.name
+        : forSeller(order.customer).name,
       material_code: order.material_code,
       color_name: order.color_name,
       quantity: order.quantity,
@@ -163,6 +170,10 @@ export async function listBuyerOrders(customerId: string) {
         startedAt && buyerMinutes !== null
           ? printProgress(startedAt, buyerMinutes)
           : null,
+      overdue:
+        startedAt != null &&
+        buyerMinutes !== null &&
+        isPrintOverdue(startedAt, buyerMinutes),
       finish_by: finishBy?.toISOString() ?? null,
       refund_idr:
         order.refund?.status === "AWAITING_BUYER"
@@ -285,12 +296,12 @@ export async function getOrderDetail(orderId: string) {
     notes: order.notes,
     status: order.status,
     created_at: order.created_at.toISOString(),
-    customer: {
+    customer: forSeller({
       id: order.customer.id,
       name: order.customer.name,
       contact: order.customer.contact,
       is_synthetic: order.customer.is_synthetic,
-    },
+    }),
     model_file: order.model_file
       ? {
           id: order.model_file.id,
@@ -500,6 +511,11 @@ export async function getBuyerOrderDetail(orderId: string, customerId: string) {
       buyerMinutes !== null
         ? printProgress(schedule.actual_start, buyerMinutes)
         : null,
+    overdue:
+      order.status === "PRINTING" &&
+      schedule?.actual_start != null &&
+      buyerMinutes !== null &&
+      isPrintOverdue(schedule.actual_start, buyerMinutes),
     post_processing: order.post_processing,
     deadline: order.deadline.toISOString(),
     notes: order.notes,
@@ -683,6 +699,18 @@ export async function listFilaments() {
   }));
 }
 
+/** Pilihan bahan di formulir pesanan, tanpa harga beli dan jumlah stok. */
+export async function listFilamentOptions() {
+  return (await listFilaments()).map((f) => ({
+    id: f.id,
+    material_code: f.material_code,
+    color_name: f.color_name,
+    color_hex: f.color_hex,
+    in_stock: f.available_grams >= 1,
+    printable: f.printable,
+  }));
+}
+
 export async function listCustomers() {
   return db.customer.findMany({
     orderBy: { name: "asc" },
@@ -695,14 +723,13 @@ export async function listCustomers() {
   });
 }
 
-export async function getDemoOrderOverview() {
-  const order = await db.order.findUnique({
-    where: { order_code: "ORD-2026-0002" },
-    select: {
-      id: true,
-      order_code: true,
-      status: true,
-    },
-  });
-  return order;
+export async function getDemoOverview() {
+  const [order, registeredOrders] = await Promise.all([
+    db.order.findUnique({
+      where: { order_code: "ORD-2026-0002" },
+      select: { id: true, order_code: true },
+    }),
+    db.order.count({ where: { customer: { is_synthetic: false } } }),
+  ]);
+  return { order, registered_orders: registeredOrders };
 }

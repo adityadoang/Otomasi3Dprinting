@@ -5,6 +5,7 @@ const PHOTOS: Record<string, string> = {
   putih: "spool-putih",
   merah: "spool-merah",
   oranye: "spool-oranye",
+  biru: "spool-biru",
   transparan: "spool-transparan",
   "abu-abu": "spool-abu",
 };

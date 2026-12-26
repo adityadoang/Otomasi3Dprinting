@@ -2,5 +2,7 @@
 trimesh>=4.4.0
 numpy>=1.26.0
 scipy>=1.11.0
+# Required by trimesh.repair.fill_holes
+networkx>=3.0
 # Optional fast quadric decimation (auto-falls back to vertex clustering if unavailable)
-fast-simplification>=0.1.7
+fast-simplification>=0.1.7; python_version < "3.14"

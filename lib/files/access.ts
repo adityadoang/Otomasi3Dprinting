@@ -34,17 +34,20 @@ export async function assertCanReadFile(viewer: Viewer, storedName: string) {
   if (viewer.role === "SELLER") {
     return;
   }
-  const url = toStoredUrl(storedName);
+  // Pesanan lama masih mencatat alamat /uploads/.
+  const urls = [toStoredUrl(storedName), `/uploads/${storedName}`];
   const owned = await db.modelFile.count({
     where: {
       AND: [
         ownedBy(viewer),
         {
           OR: [
-            { storage_path: url },
-            ...RELATED_URL_KEYS.map((key) => ({
-              geometry_metadata: { path: [key], equals: url },
-            })),
+            { storage_path: { in: urls } },
+            ...RELATED_URL_KEYS.flatMap((key) =>
+              urls.map((url) => ({
+                geometry_metadata: { path: [key], equals: url },
+              })),
+            ),
           ],
         },
       ],

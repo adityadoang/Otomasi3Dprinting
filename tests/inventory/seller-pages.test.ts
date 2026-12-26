@@ -2,7 +2,12 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { resetDemoData } from "@/lib/demo/seed-data";
 import { addFilament, restockFilament } from "@/lib/inventory/filaments";
-import { getOrderDetail, listFilaments, listOrders } from "@/lib/queries";
+import {
+  getOrderDetail,
+  listFilamentOptions,
+  listFilaments,
+  listOrders,
+} from "@/lib/queries";
 import { getScheduleBoard, getSellerDashboard } from "@/lib/queries/seller";
 import { wibDaysFromNow } from "@/lib/utils/wib-days";
 
@@ -35,7 +40,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Halaman penjual", () => {
       price_per_spool_idr: 180_000,
     };
     await expect(addFilament(input)).rejects.toThrow(/sudah ada/);
-    const { id } = await addFilament({ ...input, color_name: "Biru" });
+    const { id } = await addFilament({ ...input, color_name: "Ungu" });
     const added = await db.filament.findUniqueOrThrow({ where: { id } });
     const twin = await db.filament.findUniqueOrThrow({
       where: { id: existing.id },
@@ -48,6 +53,47 @@ describe.skipIf(!process.env.DATABASE_URL)("Halaman penjual", () => {
     expect(
       filaments.filter((f) => !f.printable).map((f) => f.material_code)
     ).toEqual(["RESIN_STD"]);
+  });
+
+  it("pilihan bahan untuk pembeli tidak memuat harga beli dan jumlah stok", async () => {
+    const options = await listFilamentOptions();
+    expect(options.length).toBeGreaterThan(0);
+    expect(Object.keys(options[0]).sort()).toEqual([
+      "color_hex",
+      "color_name",
+      "id",
+      "in_stock",
+      "material_code",
+      "printable",
+    ]);
+  });
+
+  it("identitas pendaftar disamarkan dari penjual, tidak dari pemiliknya", async () => {
+    const customer = await db.customer.create({
+      data: {
+        name: "Sari Uji Coba",
+        contact: "0813 5555 7788",
+        is_synthetic: false,
+      },
+    });
+    const source = await db.order.findFirstOrThrow({
+      where: { order_code: "ORD-2026-0003" },
+    });
+    await db.order.update({
+      where: { id: source.id },
+      data: { customer_id: customer.id },
+    });
+
+    const detail = await getOrderDetail(source.id);
+    const forSellerList = await listOrders();
+    const dashboard = await getSellerDashboard();
+    const sent = JSON.stringify([detail, forSellerList, dashboard]);
+    expect(sent).not.toContain("Sari Uji Coba");
+    expect(sent).not.toContain("5555");
+    expect(detail!.customer.name).toBe("Sari U. C.");
+
+    const own = await listOrders(undefined, customer.id);
+    expect(own.items[0].customer_name).toBe("Sari Uji Coba");
   });
 
   it("rincian harga cocok dengan penawaran, atau tidak ditampilkan", async () => {

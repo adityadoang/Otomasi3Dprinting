@@ -24,21 +24,14 @@ export async function runDemoScenario(llmOverride?: LlmOverride): Promise<{
   status: "RUNNING";
   stream_url: string;
 }> {
-  let targetOrder = await db.order.findUnique({
+  const targetOrder = await db.order.findUnique({
     where: { order_code: "ORD-2026-0002" },
   });
 
   if (!targetOrder) {
-    await resetDemoData(db);
-    targetOrder = await db.order.findUnique({
-      where: { order_code: "ORD-2026-0002" },
-    });
-  }
-
-  if (!targetOrder) {
     throw new AppError(
       ERROR_CODES.NOT_FOUND,
-      "Pesanan skenario demo ORD-2026-0002 tidak ditemukan.",
+      "Pesanan contoh ORD-2026-0002 tidak ada. Kembalikan data contoh dulu dari halaman Demo.",
       404
     );
   }

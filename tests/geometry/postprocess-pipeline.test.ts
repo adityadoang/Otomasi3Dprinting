@@ -75,7 +75,8 @@ function makeOpenSheetMesh(): ParsedMesh {
   };
 }
 
-describe("3D post-processing & validation pipeline", () => {
+// Memuat trimesh pertama kali bisa lebih dari 5 detik.
+describe("3D post-processing & validation pipeline", { timeout: 30_000 }, () => {
   it("repairs a box STL with a missing triangle hole and inverted normal via Python trimesh", async () => {
     const broken = makeBoxTriangles(20, 20, 20, {
       omitLastTri: true,

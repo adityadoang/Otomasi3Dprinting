@@ -3,6 +3,7 @@ import {
   BUYER_PROGRESS_BUFFER_MINUTES,
   buyerProgressDuration,
   currentUnit,
+  isPrintOverdue,
   printProgress,
 } from "@/lib/utils/progress";
 
@@ -21,6 +22,13 @@ describe("printProgress", () => {
 
   it("tidak minus kalau waktunya belum mulai", () => {
     expect(printProgress(START, 200, minutesLater(-10))).toBe(0);
+  });
+});
+
+describe("isPrintOverdue", () => {
+  it("baru benar setelah perkiraan waktunya habis", () => {
+    expect(isPrintOverdue(START, 200, minutesLater(199))).toBe(false);
+    expect(isPrintOverdue(START, 200, minutesLater(200))).toBe(true);
   });
 });
 

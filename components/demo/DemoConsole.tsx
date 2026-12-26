@@ -19,7 +19,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { getActiveLlmOverride } from "@/lib/client/llm-storage";
+import { RESET_CONFIRMATION } from "@/lib/demo/confirmation";
 import { cn } from "@/lib/utils";
 
 const POINTS = [
@@ -40,14 +43,17 @@ const POINTS = [
 export function DemoConsole({
   demoOrderId,
   demoOrderCode,
+  registeredOrders,
 }: {
   demoOrderId: string | null;
   demoOrderCode: string;
+  registeredOrders: number;
 }) {
   const router = useRouter();
   const [isRunning, setIsRunning] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function handleRunScenario() {
@@ -91,7 +97,11 @@ export function DemoConsole({
     setErrorMsg(null);
     setIsResetting(true);
     try {
-      const res = await fetch("/api/demo/reset", { method: "POST" });
+      const res = await fetch("/api/demo/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation }),
+      });
       const data = (await res.json()) as {
         message?: string;
         error?: { message?: string };
@@ -174,7 +184,10 @@ export function DemoConsole({
           </div>
           <button
             type="button"
-            onClick={() => setResetDialogOpen(true)}
+            onClick={() => {
+              setConfirmation("");
+              setResetDialogOpen(true);
+            }}
             disabled={isRunning || isResetting}
             className={pillOutline}
           >
@@ -190,9 +203,24 @@ export function DemoConsole({
             <DialogTitle>Kembalikan data contoh</DialogTitle>
             <DialogDescription>
               Semua pesanan, jadwal, jejak agen, dan perubahan stok dihapus lalu
-              diganti data contoh. Ini tidak bisa dibatalkan.
+              diganti data contoh.
+              {registeredOrders > 0 &&
+                ` Termasuk ${registeredOrders} pesanan dari orang yang mendaftar sendiri.`}{" "}
+              Ini tidak bisa dibatalkan.
             </DialogDescription>
           </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="reset-confirmation">
+              Ketik {RESET_CONFIRMATION} untuk melanjutkan
+            </Label>
+            <Input
+              id="reset-confirmation"
+              value={confirmation}
+              onChange={(event) => setConfirmation(event.target.value)}
+              autoComplete="off"
+              disabled={isResetting}
+            />
+          </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -205,7 +233,7 @@ export function DemoConsole({
             <button
               type="button"
               onClick={handleResetDemo}
-              disabled={isResetting}
+              disabled={isResetting || confirmation !== RESET_CONFIRMATION}
               className={cn(pillPrimary, "bg-red-700 hover:bg-red-800")}
             >
               {isResetting && (

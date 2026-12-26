@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Wrench } from "lucide-react";
+import { NowScroller } from "@/components/seller/NowScroller";
 import { ColorDot, Panel } from "@/components/shared/ui";
 import { BOARD_DAYS, type ScheduleBoardData } from "@/lib/queries/seller";
 import { cn } from "@/lib/utils";
@@ -170,93 +171,97 @@ export function ScheduleBoard({ board }: { board: ScheduleBoardData }) {
     ({ [-1]: "Kemarin", 0: "Hari ini", 1: "Besok" })[
       wibDayIndex(day) - wibDayIndex(now)
     ];
-  const grid = "grid grid-cols-[11rem_1fr] gap-3";
+  const grid = "grid grid-cols-[6.5rem_1fr] gap-3 sm:grid-cols-[11rem_1fr]";
 
   return (
-    <Panel className="relative overflow-x-auto">
-      <div className="min-w-[56rem]">
-        <div className={grid}>
-          <span />
-          <div className="relative grid grid-cols-2 pb-7">
-            {days.map((day) => (
-              <div key={day.toISOString()}>
-                <p className="text-sm font-semibold">
-                  {new Intl.DateTimeFormat("id-ID", {
-                    timeZone: "Asia/Jakarta",
-                    weekday: "long",
-                  }).format(day)}
-                  , {formatWibDay(day)}{" "}
-                  <span className="text-xs font-normal text-ink-soft">
-                    {dayLabel(day)}
-                  </span>
-                </p>
-                <div className="mt-1 grid grid-cols-4 text-xs text-ink-soft">
-                  {HOURS.map((hour) => (
-                    <span key={hour}>{String(hour).padStart(2, "0")}.00</span>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {nowVisible && (
-              <span
-                className="absolute bottom-0 -translate-x-1/2 rounded-full bg-brand px-2 py-0.5 text-xs font-semibold text-ink"
-                style={{ left: `${nowAt}%` }}
-              >
-                <span className="sr-only">Sekarang </span>
-                {formatWibTime(now)}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {printers.map((printer) => (
-          <div key={printer.id} className={cn(grid, "border-t")}>
-            <div className="self-center py-3">
-              <p className="text-sm font-semibold">{printer.name}</p>
-              <p className="text-xs text-ink-soft">
-                {printer.materials.map((m) => MATERIAL_LABEL[m]).join(", ")}
-              </p>
-            </div>
-            <div className="relative">
-              {nowVisible && (
-                <span
-                  className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-brand"
-                  style={{ left: `${nowAt}%` }}
-                  aria-hidden
-                />
-              )}
-              {printer.status === "ACTIVE" ? (
-                intoLanes(blocksOf(printer.id)).map((lane, index) => (
-                  <div
-                    key={index}
-                    className="relative"
-                    style={{ height: LANE_HEIGHT }}
-                  >
-                    {lane.map((block) => (
-                      <ScheduleBlock key={block.key} block={block} />
+    <Panel>
+      <NowScroller startsAt={board.start}>
+        <div className="relative min-w-[56rem]">
+          <div className={grid}>
+            <span />
+            <div className="relative grid grid-cols-2 pb-7">
+              {days.map((day) => (
+                <div key={day.toISOString()}>
+                  <p className="text-sm font-semibold">
+                    {new Intl.DateTimeFormat("id-ID", {
+                      timeZone: "Asia/Jakarta",
+                      weekday: "long",
+                    }).format(day)}
+                    , {formatWibDay(day)}{" "}
+                    <span className="text-xs font-normal text-ink-soft">
+                      {dayLabel(day)}
+                    </span>
+                  </p>
+                  <div className="mt-1 grid grid-cols-4 text-xs text-ink-soft">
+                    {HOURS.map((hour) => (
+                      <span key={hour}>{String(hour).padStart(2, "0")}.00</span>
                     ))}
                   </div>
-                ))
-              ) : (
-                <div className="py-1.5" style={{ height: LANE_HEIGHT }}>
-                  <div className="relative flex h-full items-center gap-3 rounded-xl bg-red-100 px-4 text-sm text-red-700">
-                    <Wrench className="h-4 w-4" strokeWidth={1.5} aria-hidden />
-                    <span className="flex-1 font-medium">
-                      {PRINTER_STATUS_LABEL[printer.status] ?? "Rusak"}
-                    </span>
-                    {printer.blocked_orders.length > 0 && (
-                      <span className="text-xs">
-                        {printer.blocked_orders.join(", ")} menunggu bahan mesin
-                        ini
-                      </span>
-                    )}
-                  </div>
                 </div>
+              ))}
+              {nowVisible && (
+                <span
+                  data-now
+                  className="absolute bottom-0 -translate-x-1/2 rounded-full bg-brand px-2 py-0.5 text-xs font-semibold text-ink"
+                  style={{ left: `${nowAt}%` }}
+                >
+                  <span className="sr-only">Sekarang </span>
+                  {formatWibTime(now)}
+                </span>
               )}
             </div>
           </div>
-        ))}
-      </div>
+
+          {printers.map((printer) => (
+            <div key={printer.id} className={cn(grid, "border-t")}>
+              <div data-label
+                className="sticky left-0 z-10 flex flex-col justify-center bg-card py-3 pr-2">
+                <p className="text-sm font-semibold">{printer.name}</p>
+                <p className="text-xs text-ink-soft">
+                  {printer.materials.map((m) => MATERIAL_LABEL[m]).join(", ")}
+                </p>
+              </div>
+              <div className="relative">
+                {nowVisible && (
+                  <span
+                    className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-brand"
+                    style={{ left: `${nowAt}%` }}
+                    aria-hidden
+                  />
+                )}
+                {printer.status === "ACTIVE" ? (
+                  intoLanes(blocksOf(printer.id)).map((lane, index) => (
+                    <div
+                      key={index}
+                      className="relative"
+                      style={{ height: LANE_HEIGHT }}
+                    >
+                      {lane.map((block) => (
+                        <ScheduleBlock key={block.key} block={block} />
+                      ))}
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-1.5" style={{ height: LANE_HEIGHT }}>
+                    <div className="relative flex h-full items-center gap-3 rounded-xl bg-red-100 px-4 text-sm text-red-700">
+                      <Wrench className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+                      <span className="flex-1 font-medium">
+                        {PRINTER_STATUS_LABEL[printer.status] ?? "Rusak"}
+                      </span>
+                      {printer.blocked_orders.length > 0 && (
+                        <span className="text-xs">
+                          {printer.blocked_orders.join(", ")} menunggu bahan mesin
+                          ini
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </NowScroller>
     </Panel>
   );
 }
