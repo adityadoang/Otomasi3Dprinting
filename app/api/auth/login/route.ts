@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { readJson } from "@/lib/api/body";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { countLoginAttempt } from "@/lib/auth/login-limit";
 import { setSessionCookie } from "@/lib/auth/session-cookie";
@@ -20,7 +21,7 @@ const dummyHash = hashPassword("akun-tidak-terdaftar");
 export async function POST(request: NextRequest) {
   try {
     const parsed = loginSchema.safeParse(
-      await request.json().catch(() => null)
+      await readJson(request).catch(() => null)
     );
     if (!parsed.success) {
       throw new AppError(

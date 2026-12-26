@@ -11,7 +11,7 @@ Dibuat untuk Tech League 2026, cabang Software Development.
 - **Agen dengan tool calling.** Agen memanggil tool terstruktur untuk geometri, estimasi, stok, jadwal, biaya, dan draf penawaran. Setiap langkah tercatat dan tampil langsung.
 - **Human-in-the-loop.** Agen berhenti di status menunggu persetujuan. Penjual bisa menurunkan harga, mengganti slot, menyetujui, atau menolak dengan alasan.
 - **Harga maksimal.** Pembeli menerima hitungan agen ditambah cadangan 15%. Harga akhir dihitung dari pemakaian sebenarnya dan tidak bisa melewatinya. Aturan ini juga dijaga constraint database.
-- **Pembayaran.** Pembeli memilih DP 50% atau lunas lewat Midtrans Sandbox, dan konfirmasinya otomatis. Selisih harga memotong sisa tagihan atau dikembalikan setelah pembeli menyetujuinya.
+- **Pembayaran.** Pembeli memilih DP 50% atau lunas lewat halaman simulasi, dan pesanannya terkonfirmasi otomatis. Kodenya siap disambungkan ke Midtrans Sandbox. Selisih harga memotong sisa tagihan atau dikembalikan setelah pembeli menyetujuinya.
 - **Dua peran.** Pembeli mendaftar sendiri dan hanya melihat pesanannya sendiri. Agen berjalan otomatis untuk pesanan pembeli, dan hanya penjual yang bisa mengulang atau menyetujuinya.
 - **Harga dihitung server.** Agen memilih warna, infill, dinding, dan slot. Gramasi, durasi, HPP, dan harga yang tersimpan selalu dihitung dari database.
 - **Penjadwalan transaksional.** Setelah pembayaran masuk, penguncian slot mesin dan reservasi stok terjadi dalam satu transaksi `Serializable`, dijaga constraint database terhadap jadwal ganda.

@@ -3,7 +3,13 @@ import { db } from "@/lib/db";
 
 const MAX_ATTEMPTS = 4;
 
-/** Transaksi Serializable yang diulang bila kalah balapan (P2034). */
+/** P2034 dari Prisma, atau deadlock PostgreSQL yang tidak diberi kode. */
+function lostRace(err: unknown): boolean {
+  const { code, message } = (err ?? {}) as { code?: unknown; message?: unknown };
+  return code === "P2034" || /40P01|40001/.test(String(message));
+}
+
+/** Transaksi Serializable yang diulang bila kalah balapan. */
 export async function serializable<T>(
   work: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
@@ -13,11 +19,10 @@ export async function serializable<T>(
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       });
     } catch (err: unknown) {
-      const lostRace = (err as { code?: unknown } | null)?.code === "P2034";
-      if (!lostRace || attempt >= MAX_ATTEMPTS) {
+      if (!lostRace(err) || attempt >= MAX_ATTEMPTS) {
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, 40 * attempt));
+      await new Promise((resolve) => setTimeout(resolve, (20 + Math.random() * 40) * attempt));
     }
   }
 }

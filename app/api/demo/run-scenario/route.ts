@@ -2,6 +2,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
 import { runAgent } from "@/lib/agent/orchestrator";
+import { readText } from "@/lib/api/body";
 import { requireSeller } from "@/lib/auth/current-user";
 import { runDemoScenario } from "@/lib/demo/run-demo-scenario";
 import { isDemoModeEnabled } from "@/lib/env";
@@ -44,7 +45,7 @@ export async function POST(request: NextRequest) {
     }
 
     let llmOverride: LlmOverride | undefined;
-    const rawText = await request.text();
+    const rawText = await readText(request);
     if (rawText.trim().length > 0) {
       let parsedJson: unknown;
       try {

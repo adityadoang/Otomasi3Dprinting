@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { readJson } from "@/lib/api/body";
 import { hashPassword } from "@/lib/auth/password";
 import { setSessionCookie } from "@/lib/auth/session-cookie";
 import { db } from "@/lib/db";
@@ -39,7 +40,7 @@ export async function POST(request: NextRequest) {
       );
     }
     const parsed = registerSchema.safeParse(
-      await request.json().catch(() => null)
+      await readJson(request).catch(() => null)
     );
     if (!parsed.success) {
       throw new AppError(

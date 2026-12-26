@@ -9,6 +9,7 @@ import {
   setPrintDuration,
   startPrinting,
 } from "@/lib/critical-actions/production";
+import { wastedGramsSchema } from "@/lib/critical-actions/record-waste";
 import {
   moveToAnotherPrinter,
   schedulePaidOrder,
@@ -19,7 +20,10 @@ export const runtime = "nodejs";
 
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("schedule") }),
-  z.object({ action: z.literal("move") }),
+  z.object({
+    action: z.literal("move"),
+    wasted_grams: wastedGramsSchema.optional(),
+  }),
   z.object({
     action: z.literal("start"),
     estimated_minutes: z.number().int().positive().max(100_000).optional(),
@@ -50,7 +54,10 @@ const actionSchema = z.discriminatedUnion("action", [
       .optional(),
   }),
   z.object({ action: z.literal("hand_over") }),
-  z.object({ action: z.literal("refund_sent") }),
+  z.object({
+    action: z.literal("refund_sent"),
+    amount_idr: z.number().int().positive(),
+  }),
 ]);
 
 export async function POST(
@@ -66,7 +73,7 @@ export async function POST(
         await schedulePaidOrder(orderId);
         break;
       case "move":
-        await moveToAnotherPrinter(orderId);
+        await moveToAnotherPrinter(orderId, body.wasted_grams);
         break;
       case "start":
         await startPrinting(orderId, {
@@ -83,7 +90,7 @@ export async function POST(
         await handOverOrder(orderId);
         break;
       case "refund_sent":
-        await markRefundSent(orderId);
+        await markRefundSent(orderId, body.amount_idr);
         break;
     }
     return NextResponse.json({ status: "ok" });

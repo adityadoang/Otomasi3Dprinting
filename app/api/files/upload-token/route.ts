@@ -1,5 +1,6 @@
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextRequest, NextResponse } from "next/server";
+import { readJson } from "@/lib/api/body";
 import { requireUser } from "@/lib/auth/current-user";
 import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { MAX_UPLOAD_BYTES } from "@/lib/files/limits";
@@ -17,7 +18,7 @@ export async function POST(request: NextRequest) {
     const user = await requireUser();
     assertRateLimit(`upload:${user.id}`, "unggahan", 20);
     const result = await handleUpload({
-      body: (await request.json()) as HandleUploadBody,
+      body: (await readJson(request)) as HandleUploadBody,
       request,
       onBeforeGenerateToken: async (pathname) => {
         const name = pathname.split("/").pop() ?? "";

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
 import { runAgent } from "@/lib/agent/orchestrator";
 import { startOrderAgentRun } from "@/lib/agent/start-order-agent";
+import { readText } from "@/lib/api/body";
 import { requireSeller } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -56,7 +57,7 @@ export async function POST(
     }
 
     let llmOverride: LlmOverride | undefined;
-    const rawText = await request.text();
+    const rawText = await readText(request);
     if (rawText.trim().length > 0) {
       let parsedJson: unknown;
       try {

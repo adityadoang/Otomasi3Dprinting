@@ -3,6 +3,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { runAgent } from "@/lib/agent/orchestrator";
 import { startAgentForBuyer } from "@/lib/agent/start-order-agent";
+import { readJson } from "@/lib/api/body";
 import { requireCustomerId, requireUser } from "@/lib/auth/current-user";
 import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { assertCanUseModelFile } from "@/lib/files/access";
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
   try {
     const user = await requireUser();
     assertRateLimit(`order:${user.id}`, "pesanan");
-    const rawBody: unknown = await request.json();
+    const rawBody: unknown = await readJson(request);
     const parsed = createOrderSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(

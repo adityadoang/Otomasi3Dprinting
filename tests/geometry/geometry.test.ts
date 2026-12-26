@@ -160,3 +160,55 @@ describe("Batas segitiga OBJ", () => {
     expect(() => parseObj(obj)).toThrow(/terlalu rumit/);
   });
 });
+
+describe("STL yang sengaja diperberat", () => {
+  it("menolak deretan angka sangat panjang dengan cepat", () => {
+    const text = `solid x\nvertex ${"1".repeat(1_000_000)}\n`;
+    const started = Date.now();
+    expect(() => parseStl(new TextEncoder().encode(text).buffer)).toThrow();
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("isWatertight", () => {
+  const corners = [
+    [0, 0, 0],
+    [10, 0, 0],
+    [0, 10, 0],
+    [0, 0, 10],
+  ];
+  const mesh = (faces: number[][]) => ({
+    format: "obj" as const,
+    triangleCount: faces.length,
+    vertices: Float64Array.from(faces.flat().flatMap((i) => corners[i])),
+  });
+  const closed = [
+    [0, 2, 1],
+    [0, 1, 3],
+    [1, 2, 3],
+    [2, 0, 3],
+  ];
+
+  it("menerima mesh tertutup, juga bila nol ditulis sebagai -0", () => {
+    const solid = mesh(closed);
+    expect(isWatertight(solid)).toBe(true);
+    solid.vertices[0] = -0;
+    expect(isWatertight(solid)).toBe(true);
+  });
+
+  it("menolak lubang, arah terbalik, sisi ganda, dan segitiga gepeng", () => {
+    expect(isWatertight(mesh([...closed.slice(0, 3), [2, 3, 0]]))).toBe(false);
+    expect(isWatertight(mesh([...closed, closed[0]]))).toBe(false);
+    expect(isWatertight(mesh([...closed, ...closed]))).toBe(false);
+    expect(isWatertight(mesh([...closed.slice(0, 3), [2, 2, 3]]))).toBe(false);
+  });
+
+  it("memeriksa 400 ribu segitiga acak dalam waktu singkat", () => {
+    const vertices = Float64Array.from({ length: 400_000 * 9 }, () =>
+      Math.random()
+    );
+    const started = Date.now();
+    isWatertight({ format: "stl_binary", triangleCount: 400_000, vertices });
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+});

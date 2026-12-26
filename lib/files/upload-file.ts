@@ -10,7 +10,7 @@ import {
 import { parseObj } from "@/lib/geometry/obj-parser";
 import { parseStl } from "@/lib/geometry/stl-parser";
 import { computeSilhouette } from "@/lib/geometry/silhouette";
-import type { GeometryMetadata } from "@/lib/geometry/types";
+import type { GeometryMetadata, ParsedMesh } from "@/lib/geometry/types";
 import { newStoredName, readFileByName, saveFile, toStoredUrl } from "@/lib/storage";
 import { MAX_UPLOAD_BYTES } from "./limits";
 
@@ -86,20 +86,25 @@ export async function registerStoredModelFile(
   );
 }
 
+export function parseModel(data: Buffer, ext: ".stl" | ".obj"): ParsedMesh {
+  return ext === ".obj"
+    ? parseObj(data.toString("utf8"))
+    : parseStl(
+        data.buffer.slice(
+          data.byteOffset,
+          data.byteOffset + data.byteLength
+        ) as ArrayBuffer
+      );
+}
+
 export function measureModel(
   data: Buffer,
   ext: ".stl" | ".obj"
 ): GeometryMetadata {
-  const mesh =
-    ext === ".obj"
-      ? parseObj(data.toString("utf8"))
-      : parseStl(
-          data.buffer.slice(
-            data.byteOffset,
-            data.byteOffset + data.byteLength
-          ) as ArrayBuffer
-        );
+  return measureMesh(parseModel(data, ext));
+}
 
+export function measureMesh(mesh: ParsedMesh): GeometryMetadata {
   const volumeCm3 = computeVolumeCm3(mesh);
   const boundingBoxMm = computeBoundingBoxMm(mesh);
   const watertight = isWatertight(mesh);

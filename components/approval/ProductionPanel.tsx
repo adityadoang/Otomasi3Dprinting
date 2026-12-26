@@ -14,6 +14,7 @@ import { formatIdr } from "@/lib/utils/money";
 import { BUYER_PROGRESS_BUFFER_MINUTES } from "@/lib/utils/progress";
 import type { QuotationItem } from "./ApprovalGate";
 import { RejectOrderDialog } from "./RejectOrderDialog";
+import { WasteField } from "./WasteField";
 
 export type SellerPayments = {
   paid_idr: number;
@@ -57,8 +58,8 @@ export function ProductionPanel({
     scheduled &&
     quotation.printer !== null &&
     quotation.printer.status !== "ACTIVE";
-  const canMove =
-    scheduled && (orderStatus === "CONFIRMED" || orderStatus === "PRINTING");
+  const printing = orderStatus === "PRINTING";
+  const canMove = scheduled && (orderStatus === "CONFIRMED" || printing);
   const parsedDuration = Number(durationMinutes);
   const hasValidDuration =
     Number.isInteger(parsedDuration) && parsedDuration > 0;
@@ -104,6 +105,18 @@ export function ProductionPanel({
     void act(
       { action: "set_duration", estimated_minutes: minutes },
       "Durasi cetak disimpan. Progress pembeli sudah aktif."
+    );
+  }
+
+  function move(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const wasted = new FormData(event.currentTarget).get("wasted");
+    void act(
+      {
+        action: "move",
+        ...(printing ? { wasted_grams: Number(wasted) } : {}),
+      },
+      "Pesanan dipindah ke mesin lain yang paling cepat kosong."
     );
   }
 
@@ -300,27 +313,24 @@ export function ProductionPanel({
           </div>
         )}
         {canMove && (
-          <div className="border-t pt-4">
+          <form onSubmit={move} className="space-y-3 border-t pt-4">
+            {printing && (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Cetakannya gagal? Pindahkan, lalu ulangi dari awal di mesin
+                  lain.
+                </p>
+                <WasteField id="move-waste" />
+              </>
+            )}
             <Button
-              type="button"
+              type="submit"
               variant={printerDown ? "default" : "outline"}
               disabled={busy}
-              onClick={() =>
-                act(
-                  { action: "move" },
-                  "Pesanan dipindah ke mesin lain yang paling cepat kosong."
-                )
-              }
             >
               Pindahkan ke mesin lain
             </Button>
-            {orderStatus === "PRINTING" && (
-              <p className="mt-2 text-xs text-ink-soft">
-                Pakai ini bila cetakannya gagal. Cetakan diulang dari awal di
-                mesin lain.
-              </p>
-            )}
-          </div>
+          </form>
         )}
         {SELLER_CANCELLABLE_STATUSES.includes(orderStatus) && (
           <RejectOrderDialog
@@ -332,6 +342,7 @@ export function ProductionPanel({
                 : "Tagihannya langsung ditutup dan tidak bisa dibuka lagi. Pembeli membaca alasan di bawah ini."
             }
             done="Pesanan dibatalkan. Pembeli bisa membaca alasannya."
+            askWaste={printing}
             onRejected={onActionComplete}
           />
         )}
@@ -366,7 +377,10 @@ export function ProductionPanel({
                 size="sm"
                 disabled={busy}
                 onClick={() =>
-                  act({ action: "refund_sent" }, "Kembalian ditandai terkirim.")
+                  act(
+                    { action: "refund_sent", amount_idr: refund.amount_idr },
+                    "Kembalian ditandai terkirim."
+                  )
                 }
               >
                 Tandai sudah ditransfer

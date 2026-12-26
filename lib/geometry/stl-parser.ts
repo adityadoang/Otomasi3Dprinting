@@ -37,8 +37,9 @@ function parseAsciiStl(text: string): ParsedMesh {
     throw new UnsupportedFormatError("Header file STL ASCII tidak valid.");
   }
 
-  const vertexRegex =
-    /vertex\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/g;
+  // Pola angka yang rinci membuat deretan angka sangat panjang membekukan
+  // server, jadi di sini cukup dipotong per kata lalu diperiksa Number().
+  const vertexRegex = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g;
 
   const coords: number[] = [];
   let match: RegExpExecArray | null = vertexRegex.exec(trimmed);

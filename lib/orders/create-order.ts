@@ -2,6 +2,7 @@ import type { MaterialCode, PostProcessing, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { createWithNextCode } from "@/lib/document-code";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { MAX_AHEAD_MS } from "@/lib/utils/time";
 
 export type CreateOrderInput = {
   customer_id: string;
@@ -69,6 +70,14 @@ export async function createOrder(input: CreateOrderInput) {
     throw new AppError(
       ERROR_CODES.VALIDATION_ERROR,
       "Tanggal yang diminta sudah lewat.",
+      400
+    );
+  }
+
+  if (deadlineDate.getTime() - Date.now() > MAX_AHEAD_MS) {
+    throw new AppError(
+      ERROR_CODES.VALIDATION_ERROR,
+      "Tanggal yang diminta paling jauh satu tahun dari sekarang.",
       400
     );
   }

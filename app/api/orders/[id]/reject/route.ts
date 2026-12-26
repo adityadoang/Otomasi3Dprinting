@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { parseBody, parseId } from "@/lib/api/parse";
 import { requireSeller } from "@/lib/auth/current-user";
+import { wastedGramsSchema } from "@/lib/critical-actions/record-waste";
 import { toErrorResponse } from "@/lib/errors";
 import { rejectOrder } from "@/lib/orders/reject-order";
 
@@ -13,6 +14,7 @@ const rejectSchema = z.object({
     .trim()
     .min(3, "Alasan penolakan wajib diisi.")
     .max(500, "Alasan paling panjang 500 karakter."),
+  wasted_grams: wastedGramsSchema.optional(),
 });
 
 export async function POST(
@@ -22,9 +24,9 @@ export async function POST(
   try {
     const user = await requireSeller();
     const id = parseId((await context.params).id);
-    const { reason } = await parseBody(request, rejectSchema);
+    const input = await parseBody(request, rejectSchema);
     return NextResponse.json(
-      await rejectOrder(id, { rejected_by: user.name, reason })
+      await rejectOrder(id, { rejected_by: user.name, ...input })
     );
   } catch (err: unknown) {
     const { body, status } = toErrorResponse(err);

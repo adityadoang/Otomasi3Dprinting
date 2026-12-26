@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { postJson } from "@/lib/client/post-json";
 import { cn } from "@/lib/utils";
+import { WasteField } from "./WasteField";
 
 /** Tombol dan dialog untuk menolak atau membatalkan pesanan dengan alasan. */
 export function RejectOrderDialog({
@@ -23,6 +24,7 @@ export function RejectOrderDialog({
   description,
   done,
   defaultReason = "",
+  askWaste = false,
   onRejected,
 }: {
   orderId: string;
@@ -30,6 +32,7 @@ export function RejectOrderDialog({
   description: string;
   done: string;
   defaultReason?: string;
+  askWaste?: boolean;
   onRejected: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -38,11 +41,14 @@ export function RejectOrderDialog({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const reason = String(new FormData(event.currentTarget).get("reason") ?? "");
+    const form = new FormData(event.currentTarget);
     setError(null);
     setBusy(true);
     try {
-      await postJson(`/api/orders/${orderId}/reject`, { reason });
+      await postJson(`/api/orders/${orderId}/reject`, {
+        reason: String(form.get("reason") ?? ""),
+        ...(askWaste ? { wasted_grams: Number(form.get("wasted")) } : {}),
+      });
       toast.success(done);
       setOpen(false);
       onRejected();
@@ -84,6 +90,7 @@ export function RejectOrderDialog({
                 defaultValue={defaultReason.slice(0, 500)}
               />
             </div>
+            {askWaste && <WasteField id="reject-waste" />}
             <FormError message={error} />
             <div className="flex justify-end gap-2">
               <button

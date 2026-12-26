@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readJson } from "@/lib/api/body";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 
 export function parseId(id: string): string {
@@ -12,7 +13,7 @@ export async function parseBody<S extends z.ZodTypeAny>(
   request: Request,
   schema: S
 ): Promise<z.infer<S>> {
-  const parsed = schema.safeParse(await request.json().catch(() => null));
+  const parsed = schema.safeParse(await readJson(request).catch(() => null));
   if (!parsed.success) {
     throw new AppError(
       ERROR_CODES.VALIDATION_ERROR,

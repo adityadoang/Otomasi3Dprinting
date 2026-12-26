@@ -37,9 +37,10 @@ export async function reconcileRefund(
   if (excess <= 0 || excess === order.refund?.amount_idr) {
     return;
   }
-  if (order.refund && order.refund.status !== "AWAITING_BUYER") {
+  // Belum ditransfer: rekeningnya sudah disetujui, cukup jumlahnya yang ikut.
+  if (order.refund?.status === "SENT") {
     console.error(
-      `Pesanan ${order.order_code} menerima uang lebih setelah kembalian diproses.`
+      `Pesanan ${order.order_code} menerima uang lebih setelah kembalian ditransfer.`
     );
     return;
   }

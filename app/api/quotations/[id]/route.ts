@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { readJson } from "@/lib/api/body";
 import { requireSeller } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { getQuotationDetail } from "@/lib/queries";
@@ -72,7 +73,7 @@ export async function PATCH(
       );
     }
 
-    const rawBody: unknown = await request.json();
+    const rawBody: unknown = await readJson(request);
     const parsed = patchQuotationSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(

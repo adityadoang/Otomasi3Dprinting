@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { readForm, readJson } from "@/lib/api/body";
 import { requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
-import { MAX_UPLOAD_BYTES } from "@/lib/files/limits";
 import {
   registerStoredModelFile,
   saveUploadedModelFile,
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
 
     if (request.headers.get("content-type")?.startsWith("application/json")) {
       const parsed = registerSchema.safeParse(
-        await request.json().catch(() => null)
+        await readJson(request).catch(() => null)
       );
       if (!parsed.success) {
         return NextResponse.json(
@@ -44,23 +44,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(registered, { status: 201 });
     }
 
-    const contentLengthHeader = request.headers.get("content-length");
-    if (contentLengthHeader) {
-      const contentLength = Number.parseInt(contentLengthHeader, 10);
-      if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_BYTES + 4096) {
-        return NextResponse.json(
-          {
-            error: {
-              code: ERROR_CODES.UNSUPPORTED_FORMAT,
-              message: "Ukuran file melebihi batas maksimum 20 MB.",
-            },
-          },
-          { status: 400 }
-        );
-      }
-    }
-
-    const formData = await request.formData();
+    const formData = await readForm(request);
     const fileEntry = formData.get("file");
 
     if (!(fileEntry instanceof File)) {

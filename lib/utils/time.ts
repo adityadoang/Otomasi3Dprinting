@@ -104,3 +104,6 @@ export function formatWibDate(date: Date | string): string {
     year: "numeric",
   }).format(new Date(date));
 }
+
+/** Tenggat dan jam mulai paling jauh satu tahun dari sekarang. */
+export const MAX_AHEAD_MS = 365 * 24 * 60 * 60_000;

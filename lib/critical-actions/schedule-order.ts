@@ -7,6 +7,7 @@ import { findFreeSlots } from "@/lib/scheduling/find-slots";
 import { serializable } from "@/lib/transaction";
 import { addMinutes } from "@/lib/utils/time";
 import { isExclusionViolation, lockPrinterSlot } from "./lock-printer-slot";
+import { recordWaste } from "./record-waste";
 import { reserveFilamentStock } from "./reserve-filament-stock";
 
 async function pickSlot(
@@ -97,9 +98,13 @@ export async function schedulePaidOrder(orderId: string) {
 
 /**
  * Memindahkan pesanan ke mesin lain yang paling cepat kosong, misalnya karena
- * mesinnya rusak. Cetakan yang sedang berjalan diulang dari awal.
+ * mesinnya rusak. Cetakan yang sedang berjalan diulang dari awal, dan filamen
+ * yang telanjur terpakai dikurangi dari stok.
  */
-export async function moveToAnotherPrinter(orderId: string) {
+export async function moveToAnotherPrinter(
+  orderId: string,
+  wastedGrams?: number
+) {
   return serializable(async (tx) => {
     const order = await tx.order.findUnique({
       where: { id: orderId },
@@ -124,6 +129,7 @@ export async function moveToAnotherPrinter(orderId: string) {
         409
       );
     }
+    await recordWaste(tx, schedule, wastedGrams, "ulang");
     const { slots } = await findFreeSlots(tx, {
       material_code: quotation.material_code,
       duration_minutes: quotation.max_print_minutes,

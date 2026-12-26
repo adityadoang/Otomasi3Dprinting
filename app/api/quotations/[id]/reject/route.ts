@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { readJson } from "@/lib/api/body";
 import { rejectQuotationTx } from "@/lib/critical-actions/reject-quotation";
 import { requireSeller } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
@@ -29,7 +30,7 @@ export async function POST(
       );
     }
 
-    const rawBody: unknown = await request.json();
+    const rawBody: unknown = await readJson(request);
     const parsed = rejectSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(

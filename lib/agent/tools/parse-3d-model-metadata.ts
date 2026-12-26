@@ -4,10 +4,8 @@ import { tool } from "ai";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { UnsupportedFormatError } from "@/lib/errors";
-import { measureModel } from "@/lib/files/upload-file";
-import { parseObj } from "@/lib/geometry/obj-parser";
+import { measureMesh, parseModel } from "@/lib/files/upload-file";
 import { evaluatePrintability } from "@/lib/geometry/printability-checker";
-import { parseStl } from "@/lib/geometry/stl-parser";
 import { readByStoragePath } from "@/lib/storage";
 
 const cachedGeometrySchema = z.object({
@@ -94,17 +92,8 @@ export const parse3dModelMetadata = tool({
       const ext = path.extname(modelFile.original_name).toLowerCase();
       const resolvedExt =
         ext === ".obj" || modelFile.file_format === "obj" ? ".obj" : ".stl";
-      const metadata = measureModel(fileBuffer, resolvedExt);
-
-      const mesh =
-        resolvedExt === ".obj"
-          ? parseObj(fileBuffer.toString("utf8"))
-          : parseStl(
-              fileBuffer.buffer.slice(
-                fileBuffer.byteOffset,
-                fileBuffer.byteOffset + fileBuffer.byteLength
-              ) as ArrayBuffer
-            );
+      const mesh = parseModel(fileBuffer, resolvedExt);
+      const metadata = measureMesh(mesh);
       const printability = evaluatePrintability({ mesh });
       const enriched = {
         ...metadata,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { readJson } from "@/lib/api/body";
 import { db } from "@/lib/db";
 import { toErrorResponse } from "@/lib/errors";
 import { isMidtransConfigured } from "@/lib/payments/midtrans";
@@ -16,7 +17,7 @@ const notificationSchema = z.object({ order_id: z.string().max(50) });
 export async function POST(request: NextRequest) {
   try {
     const parsed = notificationSchema.safeParse(
-      await request.json().catch(() => null)
+      await readJson(request).catch(() => null)
     );
     if (parsed.success && isMidtransConfigured()) {
       const payment = await db.payment.findFirst({

@@ -8,12 +8,15 @@ import {
   findSlotConflict,
 } from "@/lib/scheduling/slot-conflict";
 import { formatIdr } from "@/lib/utils/money";
-import { addMinutes, formatWibDateTime } from "@/lib/utils/time";
+import { MAX_AHEAD_MS, addMinutes, formatWibDateTime } from "@/lib/utils/time";
 import {
   parsePriceComponents,
   type PriceComponents,
   summarizePriceComponents,
 } from "./price-components";
+
+// Penjual butuh beberapa menit untuk mengisi formulirnya.
+const PAST_TOLERANCE_MS = 10 * 60_000;
 
 export type EditQuotationInput = {
   max_price_idr?: number;
@@ -56,6 +59,25 @@ export async function editPendingQuotation(
       const nextStart = input.proposed_start
         ? new Date(input.proposed_start)
         : existing.proposed_start;
+      // Formulir selalu mengirim jam mulai, dibulatkan ke menit.
+      const startChanged =
+        input.proposed_start !== undefined &&
+        nextStart !== null &&
+        Math.abs(
+          nextStart.getTime() - (existing.proposed_start?.getTime() ?? 0)
+        ) >= 60_000;
+      if (startChanged) {
+        const wait = nextStart.getTime() - Date.now();
+        if (wait < -PAST_TOLERANCE_MS || wait > MAX_AHEAD_MS) {
+          throw new AppError(
+            ERROR_CODES.VALIDATION_ERROR,
+            wait < 0
+              ? "Jam mulai sudah lewat. Pilih jam yang akan datang."
+              : "Jam mulai paling jauh satu tahun dari sekarang.",
+            400
+          );
+        }
+      }
       const nextEnd = nextStart
         ? addMinutes(nextStart, existing.max_print_minutes)
         : null;

@@ -649,9 +649,14 @@ export async function resetDemoData(
       created_at: wibDaysFromNow(-2, 12, 50),
     },
   });
+  const blackPla = await prisma.filament.findFirstOrThrow({
+    where: { material_code: MaterialCode.PLA, color_name: "Hitam" },
+  });
   await prisma.machineSchedule.create({
     data: {
       printer_id: ender.id,
+      filament_id: blackPla.id,
+      reserved_grams: quotePrinting.max_filament_grams,
       order_id: orderPrinting.id,
       quotation_id: quotPrinting.id,
       starts_at: startPrinting,
@@ -661,8 +666,8 @@ export async function resetDemoData(
       status: "PRINTING",
     },
   });
-  await prisma.filament.updateMany({
-    where: { material_code: MaterialCode.PLA, color_name: "Hitam" },
+  await prisma.filament.update({
+    where: { id: blackPla.id },
     data: { reserved_grams: quotePrinting.max_filament_grams },
   });
 

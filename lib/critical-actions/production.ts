@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { paidTotal, reconcileRefund } from "@/lib/payments/balance";
+import { fitsPrinter, modelBox } from "@/lib/printers/fit";
 import { computeFinalPrice } from "@/lib/quotations/compute-quote";
 import { serializable } from "@/lib/transaction";
 import { addMinutes } from "@/lib/utils/time";
@@ -13,6 +14,7 @@ async function loadOrder(tx: Prisma.TransactionClient, orderId: string) {
   const order = await tx.order.findUnique({
     where: { id: orderId },
     include: {
+      model_file: { select: { geometry_metadata: true } },
       payments: true,
       refund: true,
       quotations: {
@@ -69,6 +71,17 @@ export async function startPrinting(
     if (schedule.printer.status !== "ACTIVE") {
       throw invalid(
         `${schedule.printer.name} sedang tidak siap. Pindahkan pesanan ini ke mesin lain.`
+      );
+    }
+    if (
+      !schedule.printer.supported_materials.includes(quotation.material_code) ||
+      !fitsPrinter(
+        modelBox(order.model_file?.geometry_metadata),
+        schedule.printer.build_volume_mm
+      )
+    ) {
+      throw invalid(
+        `${schedule.printer.name} tidak lagi cocok untuk bahan atau ukuran pesanan ini. Pindahkan ke mesin lain.`
       );
     }
     const running = await tx.machineSchedule.count({
@@ -231,11 +244,17 @@ export async function handOverOrder(orderId: string) {
   });
 }
 
-export async function markRefundSent(orderId: string) {
+export async function markRefundSent(orderId: string, amountIdr: number) {
   return serializable(async (tx) => {
     const { order } = await loadOrder(tx, orderId);
     if (order.refund?.status !== "APPROVED") {
       throw invalid("Pengembalian ini belum disetujui pembeli.");
+    }
+    // Jumlahnya bisa bertambah bila ada pembayaran yang menyusul.
+    if (order.refund.amount_idr !== amountIdr) {
+      throw invalid(
+        "Jumlah kembaliannya baru berubah. Muat ulang, lalu transfer jumlah yang baru."
+      );
     }
     await tx.refund.update({
       where: { id: order.refund.id },

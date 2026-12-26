@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
+import { readJson } from "@/lib/api/body";
 import { requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { assertCanReadFile, claimModelFile } from "@/lib/files/access";
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const rawBody = await request.json();
+    const rawBody = await readJson(request);
     const parsed = reviseRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(

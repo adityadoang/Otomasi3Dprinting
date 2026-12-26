@@ -1,6 +1,7 @@
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
+import { readForm } from "@/lib/api/body";
 import { requireUser } from "@/lib/auth/current-user";
 import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { claimModelFile } from "@/lib/files/access";
@@ -65,7 +66,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const formData = await request.formData();
+    const formData = await readForm(request);
     const promptEntry = formData.get("prompt");
     const scultaEntry = formData.get("sculta_pipe");
     const imageEntry = formData.get("image");

@@ -3,6 +3,7 @@ import { startOrderAgentRun } from "@/lib/agent/start-order-agent";
 import { createAgentTools } from "@/lib/agent/tools";
 import {
   finishPrinting,
+  markRefundSent,
   setPrintDuration,
   startPrinting,
 } from "@/lib/critical-actions/production";
@@ -12,8 +13,10 @@ import {
 } from "@/lib/critical-actions/schedule-order";
 import { db } from "@/lib/db";
 import { resetDemoData } from "@/lib/demo/seed-data";
+import { createOrder } from "@/lib/orders/create-order";
 import { assessOrder } from "@/lib/orders/feasibility";
 import { cancelOwnOrder, rejectOrder } from "@/lib/orders/reject-order";
+import { reconcileRefund } from "@/lib/payments/balance";
 import { createCheckout, applyPaymentResult } from "@/lib/payments/service";
 import { getBuyerOrderDetail, getOrderDetail } from "@/lib/queries";
 import { getSellerDashboard } from "@/lib/queries/seller";
@@ -320,6 +323,46 @@ describeWithDb("pesanan yang sudah ditagih atau dibayar", () => {
     }
   );
 
+  it("menolak mulai di mesin yang tidak lagi cocok", async () => {
+    const order = await pay();
+    await db.printer.update({
+      where: { id: order.schedules[0].printer_id },
+      data: { build_volume_mm: "10x10x10" },
+    });
+    await expect(startPrinting(order.id)).rejects.toThrow(/tidak lagi cocok/);
+  });
+
+  it("menolak jam mulai yang sudah lewat atau terlalu jauh", async () => {
+    const { id } = await pendingQuotation();
+    for (const proposed_start of [
+      "2020-01-01T00:00:00Z",
+      "9999-12-31T00:00:00Z",
+    ]) {
+      await expect(
+        editPendingQuotation(id, { proposed_start })
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }
+  });
+
+  it("cetakan contoh memakai stok yang tercatat dan melepasnya saat selesai", async () => {
+    await resetDemoData(db);
+    const running = await db.machineSchedule.findFirstOrThrow({
+      where: { status: "PRINTING" },
+      include: { filament: true },
+    });
+    await finishPrinting(running.order_id, {
+      filament_grams: 100,
+      print_minutes: 60,
+    });
+    const after = await db.filament.findUniqueOrThrow({
+      where: { id: running.filament_id! },
+    });
+    expect(Number(after.reserved_grams)).toBe(0);
+    expect(Number(after.stock_grams)).toBe(
+      Number(running.filament!.stock_grams) - 100
+    );
+  });
+
   it("menolak mulai lebih awal bila menabrak pesanan lain", async () => {
     const order = await pay();
     await shift(order.schedules[0].id, 1440, 2880);
@@ -369,17 +412,57 @@ describeWithDb("pesanan yang sudah ditagih atau dibayar", () => {
     expect(moved.schedules).toHaveLength(1);
     expect(moved.schedules[0].printer_id).not.toBe(broken);
     expect(moved.quotations[0].printer_id).toBe(moved.schedules[0].printer_id);
-    await startPrinting(order.id);
-
-    await moveToAnotherPrinter(order.id).catch(() => null);
     await db.printer.updateMany({ data: { status: "OFFLINE" } });
     await expect(moveToAnotherPrinter(order.id)).rejects.toThrow(/mesin lain/);
+  });
+
+  it("cetakan gagal: filamen terbuang mengurangi stok, pesanan diulang", async () => {
+    const order = await pay();
+    const { filament_id, reserved_grams } =
+      await db.machineSchedule.findUniqueOrThrow({
+        where: { id: order.schedules[0].id },
+      });
+    const stock = async () => {
+      const row = await db.filament.findUniqueOrThrow({
+        where: { id: filament_id! },
+      });
+      return [Number(row.stock_grams), Number(row.reserved_grams)];
+    };
+    const [before] = await stock();
+    await db.printer.updateMany({
+      data: { status: "ACTIVE", supported_materials: { push: order.material_code } },
+    });
+
+    await startPrinting(order.id);
+    await expect(moveToAnotherPrinter(order.id)).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    await expect(moveToAnotherPrinter(order.id, before)).rejects.toMatchObject({
+      code: "INSUFFICIENT_STOCK",
+    });
+    expect((await load()).status).toBe("PRINTING");
+
+    await moveToAnotherPrinter(order.id, 12.5);
+    expect((await load()).status).toBe("CONFIRMED");
+    expect(await stock()).toEqual([before - 12.5, Number(reserved_grams)]);
+
+    await startPrinting(order.id);
+    await rejectOrder(order.id, {
+      rejected_by: "Rina",
+      reason: "Gagal lagi.",
+      wasted_grams: 7.5,
+    });
+    expect(await stock()).toEqual([before - 20, 0]);
   });
 
   it("pembatalan penjual melepas mesin dan stok, lalu mengembalikan semua uang", async () => {
     const order = await pay();
     await startPrinting(order.id);
-    await rejectOrder(order.id, { rejected_by: "Rina", reason: "Mesin rusak." });
+    await rejectOrder(order.id, {
+      rejected_by: "Rina",
+      reason: "Mesin rusak.",
+      wasted_grams: 0,
+    });
     const after = await load();
     expect(after.status).toBe("CANCELLED");
     expect(after.schedules[0].status).toBe("CANCELLED");
@@ -416,6 +499,48 @@ describeWithDb("pesanan yang sudah ditagih atau dibayar", () => {
     expect(late.schedules).toHaveLength(0);
     expect(late.refund?.amount_idr).toBe(late.payments[0].amount_idr);
     await expect(schedulePaidOrder(order.id)).rejects.toBeTruthy();
+  });
+
+  it("uang yang masuk sesudah kembalian disetujui ikut dikembalikan", async () => {
+    const paid = await pay();
+    await rejectOrder(paid.id, { rejected_by: "Rina", reason: "Mesin rusak." });
+    const first = paid.payments[0].amount_idr;
+    await db.refund.update({
+      where: { order_id: paid.id },
+      data: { status: "APPROVED", bank_name: "Bank Uji" },
+    });
+    await db.payment.create({
+      data: {
+        order_id: paid.id,
+        kind: "FULL",
+        status: "PAID",
+        amount_idr: 10_000,
+        provider: "simulation",
+        provider_order_id: "uji-uang-menyusul",
+        expires_at: new Date(),
+      },
+    });
+    await db.$transaction((tx) => reconcileRefund(tx, paid.id));
+    expect((await load()).refund).toMatchObject({
+      amount_idr: first + 10_000,
+      status: "APPROVED",
+      bank_name: "Bank Uji",
+    });
+    await expect(markRefundSent(paid.id, first)).rejects.toThrow(/baru berubah/);
+    await markRefundSent(paid.id, first + 10_000);
+    expect((await load()).refund?.status).toBe("SENT");
+  });
+
+  it("menolak tenggat lebih dari satu tahun", async () => {
+    const order = await load();
+    await expect(
+      createOrder({
+        ...baseOrder(),
+        customer_id: order.customer_id,
+        model_file_id: order.model_file_id,
+        deadline: "9999-12-31T00:00:00Z",
+      })
+    ).rejects.toThrow(/satu tahun/);
   });
 
   it("pembeli tidak bisa membatalkan setelah membayar", async () => {

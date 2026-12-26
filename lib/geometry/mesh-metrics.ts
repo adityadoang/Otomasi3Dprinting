@@ -68,67 +68,78 @@ export function computeBoundingBoxMm(mesh: ParsedMesh): BoundingBoxMm {
   };
 }
 
-function quantizeVertexKey(x: number, y: number, z: number): string {
-  const qx = Math.round(x * 1e6);
-  const qy = Math.round(y * 1e6);
-  const qz = Math.round(z * 1e6);
-  return `${qx},${qy},${qz}`;
+// Acak per proses, supaya file tidak bisa dirancang agar semua titiknya
+// menumpuk di satu tempat pada tabel.
+const HASH_SEED = Math.floor(Math.random() * 0x7fffffff) | 1;
+
+/** Memberi nomor yang sama untuk titik yang berimpit, dibulatkan ke 1e-6 mm. */
+function weldVertices(v: Float64Array): Int32Array {
+  const count = v.length / 3;
+  let capacity = 16;
+  while (capacity < count * 2) {
+    capacity *= 2;
+  }
+  const table = new Int32Array(capacity).fill(-1);
+  const ids = new Int32Array(count);
+  const points = new Float64Array(v.length);
+  const words = new Int32Array(points.buffer);
+
+  for (let i = 0; i < count; i++) {
+    for (let axis = 0; axis < 3; axis++) {
+      // Ditambah 0 supaya -0 dan 0 dianggap sama.
+      points[i * 3 + axis] = Math.round(v[i * 3 + axis] * 1e6) + 0;
+    }
+    let hash = HASH_SEED;
+    for (let word = i * 6; word < i * 6 + 6; word++) {
+      hash = Math.imul(hash ^ words[word], 0x5bd1e995);
+      hash ^= hash >>> 15;
+    }
+    let slot = hash & (capacity - 1);
+    while (table[slot] !== -1) {
+      const other = table[slot] * 3;
+      if (
+        points[other] === points[i * 3] &&
+        points[other + 1] === points[i * 3 + 1] &&
+        points[other + 2] === points[i * 3 + 2]
+      ) {
+        break;
+      }
+      slot = (slot + 1) & (capacity - 1);
+    }
+    if (table[slot] === -1) {
+      table[slot] = i;
+    }
+    ids[i] = table[slot];
+  }
+  return ids;
 }
 
+/** Rapat bila tiap sisi segitiga punya tepat satu pasangan berlawanan arah. */
 export function isWatertight(mesh: ParsedMesh): boolean {
   if (mesh.triangleCount < 4) {
     return false;
   }
+  const ids = weldVertices(mesh.vertices);
+  const stride = ids.length;
+  const forward = new Float64Array(stride);
+  const backward = new Float64Array(stride);
 
-  const v = mesh.vertices;
-  const vertexIds = new Map<string, number>();
-  let nextVertexId = 0;
-
-  function getVertexId(offset: number): number {
-    const key = quantizeVertexKey(v[offset], v[offset + 1], v[offset + 2]);
-    const existing = vertexIds.get(key);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const id = nextVertexId++;
-    vertexIds.set(key, id);
-    return id;
-  }
-
-  const directedEdgeCounts = new Map<string, number>();
-
-  for (let i = 0; i < mesh.triangleCount; i++) {
-    const base = i * 9;
-    const a = getVertexId(base);
-    const b = getVertexId(base + 3);
-    const c = getVertexId(base + 6);
-
-    if (a === b || b === c || c === a) {
+  for (let i = 0; i < stride; i++) {
+    const u = ids[i];
+    const w = ids[i % 3 === 2 ? i - 2 : i + 1];
+    if (u === w) {
       return false;
     }
-
-    const edges: [number, number][] = [
-      [a, b],
-      [b, c],
-      [c, a],
-    ];
-
-    for (const [u, w] of edges) {
-      const key = `${u}->${w}`;
-      directedEdgeCounts.set(key, (directedEdgeCounts.get(key) ?? 0) + 1);
-    }
+    forward[i] = u * stride + w;
+    backward[i] = w * stride + u;
   }
 
-  for (const [edgeKey, count] of directedEdgeCounts.entries()) {
-    if (count !== 1) {
-      return false;
-    }
-    const [u, w] = edgeKey.split("->");
-    const reverseKey = `${w}->${u}`;
-    if (directedEdgeCounts.get(reverseKey) !== 1) {
+  forward.sort();
+  backward.sort();
+  for (let i = 0; i < stride; i++) {
+    if (forward[i] !== backward[i] || forward[i] === forward[i - 1]) {
       return false;
     }
   }
-
   return true;
 }

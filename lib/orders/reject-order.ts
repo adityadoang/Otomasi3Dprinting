@@ -1,5 +1,6 @@
 import type { OrderStatus, Prisma } from "@prisma/client";
 import { appendNextCheckpointLog } from "@/lib/agent/logger";
+import { recordWaste } from "@/lib/critical-actions/record-waste";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { reconcileRefund } from "@/lib/payments/balance";
 import { syncOrderPayments } from "@/lib/payments/service";
@@ -12,7 +13,8 @@ import {
 /** Melepas mesin dan stok yang sudah dipesan untuk pesanan ini. */
 async function releaseSchedules(
   tx: Prisma.TransactionClient,
-  orderId: string
+  orderId: string,
+  wastedGrams?: number
 ) {
   const schedules = await tx.machineSchedule.findMany({
     where: { order_id: orderId, status: { in: ["RESERVED", "PRINTING"] } },
@@ -31,6 +33,7 @@ async function releaseSchedules(
         },
       });
     }
+    await recordWaste(tx, schedule, wastedGrams, "batal");
     await tx.machineSchedule.update({
       where: { id: schedule.id },
       data: { status: "CANCELLED", reserved_grams: 0 },
@@ -46,6 +49,7 @@ async function closeOrder(
     reason: string | null;
     log: string;
     refused: string;
+    wasted_grams?: number;
   }
 ) {
   // Uang yang masuk tanpa notifikasi harus tercatat dulu. Bila penyedianya
@@ -84,7 +88,7 @@ async function closeOrder(
       where: { order_id: orderId, status: "PENDING" },
       data: { status: "CANCELLED" },
     });
-    await releaseSchedules(tx, orderId);
+    await releaseSchedules(tx, orderId, input.wasted_grams);
     await reconcileRefund(tx, orderId);
 
     const run = await tx.agentRun.findFirst({
@@ -111,11 +115,12 @@ async function closeOrder(
  */
 export function rejectOrder(
   orderId: string,
-  input: { rejected_by: string; reason: string }
+  input: { rejected_by: string; reason: string; wasted_grams?: number }
 ) {
   return closeOrder(orderId, {
     statuses: SELLER_CANCELLABLE_STATUSES,
     reason: input.reason,
+    wasted_grams: input.wasted_grams,
     log: `Pesanan dibatalkan oleh ${input.rejected_by}. Alasan: ${input.reason}`,
     refused: "Pesanan ini sudah tidak bisa dibatalkan.",
   });
