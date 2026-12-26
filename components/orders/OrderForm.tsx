@@ -107,6 +107,7 @@ const orderFormSchema = z.object({
   }),
   color_name: z
     .string()
+    .trim()
     .min(1, "Pilih atau tulis warna yang kamu inginkan.")
     .max(50, "Nama warna maksimal 50 karakter."),
   quantity: z
@@ -294,6 +295,14 @@ export function OrderForm({
       return;
     }
 
+    if (!generatedInUse && !selectedFile && !parsed.data.notes) {
+      setFieldErrors({
+        notes: "Unggah file 3D, atau tulis benda yang ingin dicetak di sini.",
+      });
+      setSubmitError("Masih ada isian yang perlu diperbaiki.");
+      return;
+    }
+
     const deadlineDate = wibLocalToUtcDate(parsed.data.deadline_local);
     if (Number.isNaN(deadlineDate.getTime())) {
       setFieldErrors({ deadline_local: "Tanggalnya tidak valid." });
@@ -469,7 +478,7 @@ export function OrderForm({
                         ? "Belum tersedia"
                         : printable
                           ? note
-                          : "Tidak ready",
+                          : "Tidak siap",
                     disabled: !printable,
                   };
                 })}

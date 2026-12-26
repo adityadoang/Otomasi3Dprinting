@@ -285,6 +285,7 @@ export function OrderDetailWorkspace({
     order.can_restart_agent;
 
   const awaitingSchedule =
+    order.status !== "CANCELLED" &&
     latestQuotation &&
     !latestQuotation.schedule &&
     ["PENDING_APPROVAL", "SENT_READY"].includes(latestQuotation.status);
@@ -334,7 +335,8 @@ export function OrderDetailWorkspace({
               }}
             />
           )}
-          {latestQuotation?.status === "SENT_READY" && (
+          {latestQuotation?.status === "SENT_READY" &&
+            order.status !== "CANCELLED" && (
             <QuotationPreview
               quotationCode={latestQuotation.quotation_code}
               orderCode={order.order_code}
@@ -375,11 +377,11 @@ export function OrderDetailWorkspace({
         </div>
 
         <div className="min-w-0 max-xl:contents xl:space-y-4">
-          {order.reject_reason && (
+          {order.status === "CANCELLED" && (
             <Panel>
-              <PanelTitle>Alasan penolakan</PanelTitle>
+              <PanelTitle>Pesanan dibatalkan</PanelTitle>
               <p className="text-sm whitespace-pre-wrap text-neutral-700">
-                {order.reject_reason}
+                {order.reject_reason ?? "Dibatalkan sendiri oleh pembeli."}
               </p>
             </Panel>
           )}
@@ -451,7 +453,9 @@ export function OrderDetailWorkspace({
               }}
             />
           )}
-          {latestQuotation && latestQuotation.status !== "REJECTED" && (
+          {latestQuotation &&
+            latestQuotation.status !== "REJECTED" &&
+            order.status !== "CANCELLED" && (
             <SchedulePanel quotation={latestQuotation} />
           )}
           {awaitingSchedule && order.filament && (

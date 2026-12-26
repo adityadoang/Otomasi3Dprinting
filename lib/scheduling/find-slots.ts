@@ -2,6 +2,7 @@ import type { MaterialCode, Prisma } from "@prisma/client";
 import type { BoundingBoxMm } from "@/lib/geometry/types";
 import { fitsPrinter } from "@/lib/printers/fit";
 import { addMinutes } from "@/lib/utils/time";
+import { busyUntil } from "./busy";
 
 export type FreeSlot = {
   printer_id: string;
@@ -37,7 +38,10 @@ export async function findFreeSlots(
       schedules: {
         where: {
           status: { not: "CANCELLED" },
-          ends_at: { gt: input.earliest_start },
+          OR: [
+            { ends_at: { gt: input.earliest_start } },
+            { status: "PRINTING" },
+          ],
         },
         orderBy: { starts_at: "asc" },
       },
@@ -54,8 +58,9 @@ export async function findFreeSlots(
       if (addMinutes(start, input.duration_minutes) <= busy.starts_at) {
         break;
       }
-      if (busy.ends_at > start) {
-        start = round(busy.ends_at);
+      const freeAt = busyUntil(busy);
+      if (freeAt > start) {
+        start = round(freeAt);
       }
     }
     const end = addMinutes(start, input.duration_minutes);

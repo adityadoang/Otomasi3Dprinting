@@ -153,3 +153,10 @@ describe("3D geometry parsers and mesh metrics", () => {
     }
   });
 });
+
+describe("Batas segitiga OBJ", () => {
+  it("menolak satu face berisi jutaan titik sebelum menghitungnya", () => {
+    const obj = `v 0 0 0\nv 10 0 0\nv 0 10 0\nf ${"1 2 3 ".repeat(400_000)}`;
+    expect(() => parseObj(obj)).toThrow(/terlalu rumit/);
+  });
+});

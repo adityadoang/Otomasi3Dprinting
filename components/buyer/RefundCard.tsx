@@ -22,11 +22,13 @@ export function RefundCard({
   refund,
   finalPrice,
   paid,
+  cancelled,
 }: {
   orderId: string;
   refund: NonNullable<BuyerOrderDetail["refund"]>;
   finalPrice: number;
   paid: number;
+  cancelled: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -56,7 +58,14 @@ export function RefundCard({
         <p className="mt-1 text-4xl font-semibold tabular-nums sm:text-5xl">
           {formatIdr(refund.amount_idr)}
         </p>
+        {cancelled && (
+          <p className="mt-2 text-sm text-neutral-600">
+            Pesanannya dibatalkan, jadi semua yang sudah kamu bayar
+            dikembalikan.
+          </p>
+        )}
       </div>
+      {!cancelled && (
       <div>
         <div className="flex h-6 gap-1" aria-hidden>
           <div
@@ -72,6 +81,7 @@ export function RefundCard({
           <span className="text-neutral-600">Dibayar {formatIdr(paid)}</span>
         </div>
       </div>
+      )}
       {refund.status === "AWAITING_BUYER" ? (
         <form onSubmit={approve} className="space-y-4">
           {FIELDS.map((field) => (

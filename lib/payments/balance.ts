@@ -12,7 +12,10 @@ export function downPaymentOf(maxPriceIdr: number): number {
   return Math.ceil(maxPriceIdr / 2);
 }
 
-/** Mencatat kembalian bila uang yang masuk melebihi harga akhir. */
+/**
+ * Mencatat kembalian bila uang yang masuk melebihi harga akhir. Pesanan yang
+ * dibatalkan mengembalikan semuanya.
+ */
 export async function reconcileRefund(
   tx: Prisma.TransactionClient,
   orderId: string
@@ -25,7 +28,8 @@ export async function reconcileRefund(
       quotations: { where: { status: "SENT_READY" } },
     },
   });
-  const finalPrice = order.quotations[0]?.final_price_idr;
+  const finalPrice =
+    order.status === "CANCELLED" ? 0 : order.quotations[0]?.final_price_idr;
   if (finalPrice == null) {
     return;
   }

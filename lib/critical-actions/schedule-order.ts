@@ -2,10 +2,11 @@ import type { Prisma, Quotation } from "@prisma/client";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import type { BoundingBoxMm } from "@/lib/geometry/types";
 import { modelBox } from "@/lib/printers/fit";
+import { busySlotWhere } from "@/lib/scheduling/busy";
 import { findFreeSlots } from "@/lib/scheduling/find-slots";
 import { serializable } from "@/lib/transaction";
 import { addMinutes } from "@/lib/utils/time";
-import { lockPrinterSlot } from "./lock-printer-slot";
+import { isExclusionViolation, lockPrinterSlot } from "./lock-printer-slot";
 import { reserveFilamentStock } from "./reserve-filament-stock";
 
 async function pickSlot(
@@ -18,12 +19,7 @@ async function pickSlot(
   if (printer_id && proposed_start && proposed_start >= now) {
     const end = addMinutes(proposed_start, max_print_minutes);
     const busy = await tx.machineSchedule.count({
-      where: {
-        printer_id,
-        status: { not: "CANCELLED" },
-        starts_at: { lt: end },
-        ends_at: { gt: proposed_start },
-      },
+      where: busySlotWhere({ printer_id, start: proposed_start, end }),
     });
     const active = await tx.printer.count({
       where: { id: printer_id, status: "ACTIVE" },
@@ -96,5 +92,82 @@ export async function schedulePaidOrder(orderId: string) {
       data: { printer_id: slot.printer_id },
     });
     return schedule;
+  });
+}
+
+/**
+ * Memindahkan pesanan ke mesin lain yang paling cepat kosong, misalnya karena
+ * mesinnya rusak. Cetakan yang sedang berjalan diulang dari awal.
+ */
+export async function moveToAnotherPrinter(orderId: string) {
+  return serializable(async (tx) => {
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: {
+        model_file: true,
+        quotations: {
+          where: { status: "SENT_READY" },
+          include: { schedule: true },
+        },
+      },
+    });
+    const quotation = order?.quotations[0];
+    const schedule = quotation?.schedule;
+    if (
+      !order ||
+      !schedule ||
+      !["CONFIRMED", "PRINTING"].includes(order.status)
+    ) {
+      throw new AppError(
+        ERROR_CODES.INVALID_STATE,
+        "Hanya pesanan yang sudah terjadwal yang bisa dipindah.",
+        409
+      );
+    }
+    const { slots } = await findFreeSlots(tx, {
+      material_code: quotation.material_code,
+      duration_minutes: quotation.max_print_minutes,
+      earliest_start: new Date(),
+      box: modelBox(order.model_file?.geometry_metadata),
+    });
+    const slot = slots.find((s) => s.printer_id !== schedule.printer_id);
+    if (!slot) {
+      throw new AppError(
+        ERROR_CODES.SLOT_CONFLICT,
+        "Tidak ada mesin lain yang siap untuk bahan dan ukuran model ini. Tunggu mesinnya siap lagi, atau batalkan pesanan dan kembalikan uangnya.",
+        409
+      );
+    }
+    try {
+      await tx.machineSchedule.update({
+        where: { id: schedule.id },
+        data: {
+          printer_id: slot.printer_id,
+          starts_at: slot.start,
+          ends_at: slot.end,
+          status: "RESERVED",
+          actual_start: null,
+          seller_estimated_minutes: null,
+        },
+      });
+    } catch (err: unknown) {
+      if (isExclusionViolation(err)) {
+        throw new AppError(
+          ERROR_CODES.SLOT_CONFLICT,
+          "Slot mesin bertabrakan dengan jadwal lain. Coba lagi.",
+          409
+        );
+      }
+      throw err;
+    }
+    await tx.quotation.update({
+      where: { id: quotation.id },
+      data: { printer_id: slot.printer_id },
+    });
+    await tx.order.update({
+      where: { id: order.id },
+      data: { status: "CONFIRMED" },
+    });
+    return slot;
   });
 }

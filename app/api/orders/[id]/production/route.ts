@@ -9,13 +9,17 @@ import {
   setPrintDuration,
   startPrinting,
 } from "@/lib/critical-actions/production";
-import { schedulePaidOrder } from "@/lib/critical-actions/schedule-order";
+import {
+  moveToAnotherPrinter,
+  schedulePaidOrder,
+} from "@/lib/critical-actions/schedule-order";
 import { toErrorResponse } from "@/lib/errors";
 
 export const runtime = "nodejs";
 
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("schedule") }),
+  z.object({ action: z.literal("move") }),
   z.object({
     action: z.literal("start"),
     estimated_minutes: z.number().int().positive().max(100_000).optional(),
@@ -60,6 +64,9 @@ export async function POST(
     switch (body.action) {
       case "schedule":
         await schedulePaidOrder(orderId);
+        break;
+      case "move":
+        await moveToAnotherPrinter(orderId);
         break;
       case "start":
         await startPrinting(orderId, {

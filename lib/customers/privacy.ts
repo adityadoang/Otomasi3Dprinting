@@ -19,6 +19,20 @@ function maskContact(contact: string): string {
     : `${digits.slice(0, 4)} •••• ${digits.slice(-2)}`;
 }
 
+/** Rekening pengembalian ikut disamarkan dengan aturan yang sama. */
+export function refundForSeller<
+  T extends { account_no: string | null; holder_name: string | null },
+>(refund: T, customer: { is_synthetic: boolean }): T {
+  if (customer.is_synthetic || !isDemoModeEnabled()) {
+    return refund;
+  }
+  return {
+    ...refund,
+    account_no: refund.account_no && `•••• ${refund.account_no.slice(-4)}`,
+    holder_name: refund.holder_name && shortName(refund.holder_name),
+  };
+}
+
 /**
  * Di mode demo, akun penjual dipakai bersama. Identitas orang yang mendaftar
  * sendiri disamarkan di server supaya tidak terkirim ke browser penjual.

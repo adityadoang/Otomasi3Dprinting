@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth/current-user";
 import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { MAX_UPLOAD_BYTES } from "@/lib/files/limits";
 import { isValidStoredName, toBlobPathname } from "@/lib/storage";
+import { assertRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,8 @@ export const runtime = "nodejs";
  */
 export async function POST(request: NextRequest) {
   try {
-    await requireUser();
+    const user = await requireUser();
+    assertRateLimit(`upload:${user.id}`, "unggahan", 20);
     const result = await handleUpload({
       body: (await request.json()) as HandleUploadBody,
       request,

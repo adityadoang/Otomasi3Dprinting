@@ -27,12 +27,18 @@ async function loadOrder(tx: Prisma.TransactionClient, orderId: string) {
   return { order, quotation: order.quotations[0] };
 }
 
-async function hasSlotConflict(
+type Window = { starts_at: Date; ends_at: Date };
+
+/**
+ * Rentang yang bisa disimpan tanpa menimpa jadwal lain. Akhirnya dipotong di
+ * awal jadwal berikutnya; kosong bila awalnya pun sudah terpakai.
+ */
+async function fitWindow(
   tx: Prisma.TransactionClient,
   schedule: { id: string; printer_id: string },
-  window: { starts_at: Date; ends_at: Date }
-) {
-  const blocked = await tx.machineSchedule.count({
+  window: Window
+): Promise<Partial<Window>> {
+  const next = await tx.machineSchedule.findFirst({
     where: {
       id: { not: schedule.id },
       printer_id: schedule.printer_id,
@@ -40,8 +46,14 @@ async function hasSlotConflict(
       starts_at: { lt: window.ends_at },
       ends_at: { gt: window.starts_at },
     },
+    orderBy: { starts_at: "asc" },
   });
-  return blocked > 0;
+  if (!next) {
+    return window;
+  }
+  return next.starts_at > window.starts_at
+    ? { ...window, ends_at: next.starts_at }
+    : {};
 }
 
 export async function startPrinting(
@@ -54,6 +66,11 @@ export async function startPrinting(
     if (order.status !== "CONFIRMED" || !schedule) {
       throw invalid("Pesanan belum dibayar atau belum punya jadwal.");
     }
+    if (schedule.printer.status !== "ACTIVE") {
+      throw invalid(
+        `${schedule.printer.name} sedang tidak siap. Pindahkan pesanan ini ke mesin lain.`
+      );
+    }
     const running = await tx.machineSchedule.count({
       where: { printer_id: schedule.printer_id, status: "PRINTING" },
     });
@@ -64,20 +81,28 @@ export async function startPrinting(
     }
     const now = new Date();
     const estimated = options?.estimated_minutes;
-    const hasEstimated =
-      estimated !== undefined && Number.isInteger(estimated) && estimated > 0;
-    const nextEnd = hasEstimated ? addMinutes(now, estimated) : null;
-    const conflict = nextEnd
-      ? await hasSlotConflict(tx, schedule, { starts_at: now, ends_at: nextEnd })
-      : true;
+    const ends_at = addMinutes(
+      now,
+      estimated ?? quotation.max_print_minutes
+    );
+    const early = now < schedule.starts_at;
+    const window = await fitWindow(tx, schedule, {
+      starts_at: early ? now : schedule.starts_at,
+      ends_at,
+    });
+    if (early && window.ends_at?.getTime() !== ends_at.getTime()) {
+      throw invalid(
+        `${schedule.printer.name} sudah dipesan pesanan lain sebelum cetakan ini selesai. Mulai sesuai jadwalnya, atau pindahkan ke mesin lain.`
+      );
+    }
 
     await tx.machineSchedule.update({
       where: { id: schedule.id },
       data: {
         status: "PRINTING",
         actual_start: now,
-        ...(hasEstimated ? { seller_estimated_minutes: estimated } : {}),
-        ...(nextEnd && !conflict ? { ends_at: nextEnd } : {}),
+        seller_estimated_minutes: estimated,
+        ...window,
       },
     });
     await tx.order.update({
@@ -105,16 +130,15 @@ export async function setPrintDuration(
       throw invalid("Pesanan ini tidak sedang dicetak.");
     }
     const start = schedule.actual_start ?? schedule.starts_at;
-    const nextEnd = addMinutes(start, estimatedMinutes);
-    const conflict = await hasSlotConflict(tx, schedule, {
+    const window = await fitWindow(tx, schedule, {
       starts_at: start,
-      ends_at: nextEnd,
+      ends_at: addMinutes(start, estimatedMinutes),
     });
     await tx.machineSchedule.update({
       where: { id: schedule.id },
       data: {
         seller_estimated_minutes: estimatedMinutes,
-        ...(!conflict ? { ends_at: nextEnd } : {}),
+        ...window,
       },
     });
   });
@@ -160,19 +184,10 @@ export async function finishPrinting(
     }
 
     const now = new Date();
-    const actualWindow = {
+    // Sisa slot dilepas untuk pesanan berikutnya.
+    const window = await fitWindow(tx, schedule, {
       starts_at: schedule.actual_start ?? schedule.starts_at,
       ends_at: now,
-    };
-    // Sisa slot dilepas untuk pesanan berikutnya, selama tidak menimpa jadwal lain.
-    const blocked = await tx.machineSchedule.count({
-      where: {
-        id: { not: schedule.id },
-        printer_id: schedule.printer_id,
-        status: { not: "CANCELLED" },
-        starts_at: { lt: actualWindow.ends_at },
-        ends_at: { gt: actualWindow.starts_at },
-      },
     });
     await tx.machineSchedule.update({
       where: { id: schedule.id },
@@ -180,7 +195,7 @@ export async function finishPrinting(
         status: "DONE",
         actual_end: now,
         reserved_grams: 0,
-        ...(blocked === 0 ? actualWindow : {}),
+        ...window,
       },
     });
     await tx.quotation.update({

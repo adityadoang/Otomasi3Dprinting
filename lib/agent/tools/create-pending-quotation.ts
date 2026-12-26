@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { createWithNextCode } from "@/lib/document-code";
 import { fitsPrinter, modelBox } from "@/lib/printers/fit";
 import { computeQuote } from "@/lib/quotations/compute-quote";
+import { busySlotWhere } from "@/lib/scheduling/busy";
 import { plainAgentText } from "@/lib/utils/agent-text";
 import { addMinutes, toWibIso } from "@/lib/utils/time";
 import type { AgentRunContext } from "./context";
@@ -56,12 +57,7 @@ async function resolveSlot(
     );
   }
   const conflict = await db.machineSchedule.findFirst({
-    where: {
-      printer_id: printer.id,
-      status: { not: "CANCELLED" },
-      starts_at: { lt: end },
-      ends_at: { gt: start },
-    },
+    where: busySlotWhere({ printer_id: printer.id, start, end }),
     select: { id: true },
   });
   if (conflict) {

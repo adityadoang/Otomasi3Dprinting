@@ -8,10 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { postJson } from "@/lib/client/post-json";
+import { SELLER_CANCELLABLE_STATUSES } from "@/lib/orders/statuses";
 import { formatDuration, PAYMENT_LABEL } from "@/lib/utils/labels";
 import { formatIdr } from "@/lib/utils/money";
 import { BUYER_PROGRESS_BUFFER_MINUTES } from "@/lib/utils/progress";
 import type { QuotationItem } from "./ApprovalGate";
+import { RejectOrderDialog } from "./RejectOrderDialog";
 
 export type SellerPayments = {
   paid_idr: number;
@@ -51,6 +53,12 @@ export function ProductionPanel({
   );
   const { refund, paid_idr: paid } = money;
   const balance = Math.max(0, (quotation.final_price_idr ?? 0) - paid);
+  const printerDown =
+    scheduled &&
+    quotation.printer !== null &&
+    quotation.printer.status !== "ACTIVE";
+  const canMove =
+    scheduled && (orderStatus === "CONFIRMED" || orderStatus === "PRINTING");
   const parsedDuration = Number(durationMinutes);
   const hasValidDuration =
     Number.isInteger(parsedDuration) && parsedDuration > 0;
@@ -154,7 +162,13 @@ export function ProductionPanel({
             </Button>
           </>
         )}
-        {orderStatus === "CONFIRMED" && scheduled && (
+        {canMove && printerDown && (
+          <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+            {quotation.printer?.name} sedang tidak siap. Pindahkan pesanan ini
+            ke mesin lain, atau batalkan dan kembalikan uangnya.
+          </p>
+        )}
+        {orderStatus === "CONFIRMED" && scheduled && !printerDown && (
           <form onSubmit={startPrint} className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="start-estimated-minutes">
@@ -284,6 +298,42 @@ export function ProductionPanel({
               </Button>
             </form>
           </div>
+        )}
+        {canMove && (
+          <div className="border-t pt-4">
+            <Button
+              type="button"
+              variant={printerDown ? "default" : "outline"}
+              disabled={busy}
+              onClick={() =>
+                act(
+                  { action: "move" },
+                  "Pesanan dipindah ke mesin lain yang paling cepat kosong."
+                )
+              }
+            >
+              Pindahkan ke mesin lain
+            </Button>
+            {orderStatus === "PRINTING" && (
+              <p className="mt-2 text-xs text-ink-soft">
+                Pakai ini bila cetakannya gagal. Cetakan diulang dari awal di
+                mesin lain.
+              </p>
+            )}
+          </div>
+        )}
+        {SELLER_CANCELLABLE_STATUSES.includes(orderStatus) && (
+          <RejectOrderDialog
+            orderId={orderId}
+            label="Batalkan pesanan"
+            description={
+              paid > 0
+                ? `Mesin dan stoknya dilepas, dan ${formatIdr(paid)} dikembalikan ke pembeli setelah rekeningnya diisi. Pembatalan tidak bisa diurungkan.`
+                : "Tagihannya langsung ditutup dan tidak bisa dibuka lagi. Pembeli membaca alasan di bawah ini."
+            }
+            done="Pesanan dibatalkan. Pembeli bisa membaca alasannya."
+            onRejected={onActionComplete}
+          />
         )}
         {orderStatus === "READY" && (
           <Button

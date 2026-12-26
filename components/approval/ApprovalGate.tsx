@@ -43,7 +43,7 @@ export type QuotationItem = {
   quantity: number;
   filament_grams_total: number;
   print_minutes_total: number;
-  printer: { id: string; name: string } | null;
+  printer: { id: string; name: string; status: string } | null;
   proposed_start: string | null;
   proposed_end: string | null;
   hpp_idr: number;

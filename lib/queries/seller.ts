@@ -79,14 +79,20 @@ export async function getSellerDashboard() {
   const [orders, works, printers, payments, filaments, hex] = await Promise.all(
     [
       db.order.findMany({
-        where: { status: { notIn: ["COMPLETED", "CANCELLED"] } },
+        where: {
+          OR: [
+            { status: { notIn: ["COMPLETED", "CANCELLED"] } },
+            // Kembalian yang belum ditransfer tetap harus terlihat.
+            { refund: { status: "APPROVED" } },
+          ],
+        },
         include: {
           customer: { select: { name: true, is_synthetic: true } },
           model_file: { select: { original_name: true } },
           refund: true,
           schedules: {
             where: { status: { not: "CANCELLED" } },
-            select: { id: true },
+            select: { printer: { select: { name: true, status: true } } },
           },
           quotations: {
             where: { status: "PENDING_APPROVAL" },
@@ -120,6 +126,8 @@ export async function getSellerDashboard() {
     ]
   );
 
+  // Pesanan yang uangnya sudah masuk selalu didahulukan.
+  const paidFirst: Decision[] = [];
   const decisions: Decision[] = [];
   const calculating: { order_id: string; title: string; step: number }[] = [];
 
@@ -133,6 +141,7 @@ export async function getSellerDashboard() {
     };
     const draft = order.quotations[0];
     const run = order.agent_runs[0];
+    const printer = order.schedules[0]?.printer;
     if (order.status === "AWAITING_APPROVAL" && draft) {
       decisions.push({
         ...base,
@@ -144,13 +153,23 @@ export async function getSellerDashboard() {
         action: "Periksa",
       });
     } else if (order.status === "CONFIRMED" && order.schedules.length === 0) {
-      decisions.push({
+      paidFirst.push({
         ...base,
         note: "Sudah dibayar, tetapi mesin atau stoknya belum bisa dipesan",
         action: "Jadwalkan",
       });
+    } else if (
+      printer &&
+      printer.status !== "ACTIVE" &&
+      ["CONFIRMED", "PRINTING"].includes(order.status)
+    ) {
+      paidFirst.push({
+        ...base,
+        note: `Sudah dibayar, tetapi ${printer.name} sedang tidak siap`,
+        action: "Pindahkan mesin",
+      });
     } else if (order.refund?.status === "APPROVED") {
-      decisions.push({
+      paidFirst.push({
         ...base,
         price_idr: order.refund.amount_idr,
         note: "Pembeli sudah menyetujui kembaliannya",
@@ -184,7 +203,7 @@ export async function getSellerDashboard() {
   }
 
   return {
-    decisions,
+    decisions: [...paidFirst, ...decisions],
     calculating,
     agent_steps: AGENT_STEPS,
     printing: works.map((work) => describeWork(work, hex)),

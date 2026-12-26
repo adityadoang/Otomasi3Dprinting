@@ -1,3 +1,5 @@
+import { AppError, ERROR_CODES } from "@/lib/errors";
+
 type RateEntry = {
   count: number;
   resetAt: number;
@@ -66,6 +68,22 @@ export function checkRateLimit(
 
   entry.count += 1;
   return { allowed: true, retryAfterSeconds: 0 };
+}
+
+/** Sama dengan checkRateLimit, tetapi melempar 429 bila sudah penuh. */
+export function assertRateLimit(
+  key: string,
+  subject: string,
+  maxRequests = MAX_REQUESTS_PER_WINDOW
+) {
+  const { allowed, retryAfterSeconds } = checkRateLimit(key, maxRequests);
+  if (!allowed) {
+    throw new AppError(
+      ERROR_CODES.RATE_LIMITED,
+      `Terlalu banyak ${subject}. Coba lagi dalam ${retryAfterSeconds} detik.`,
+      429
+    );
+  }
 }
 
 export function clearRateLimit(key: string) {

@@ -22,8 +22,15 @@ export const createPrinterSchema = z.object({
   build_volume_mm: z
     .string()
     .trim()
-    .min(3, "Ukuran cetak wajib diisi (mis. 256x256x256).")
-    .max(50),
+    .max(50)
+    .regex(
+      /^\d+(\.\d+)?\s*[x×]\s*\d+(\.\d+)?\s*[x×]\s*\d+(\.\d+)?$/i,
+      "Tulis area cetak sebagai tiga angka, misalnya 256x256x256."
+    )
+    .refine(
+      (value) => value.split(/[x×]/i).every((side) => Number(side) >= 10),
+      "Tiap sisi area cetak minimal 10 mm."
+    ),
 });
 
 export const updatePrinterSchema = createPrinterSchema.partial().refine(

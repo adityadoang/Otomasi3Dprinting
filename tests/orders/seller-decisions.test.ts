@@ -1,10 +1,22 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { startOrderAgentRun } from "@/lib/agent/start-order-agent";
 import { createAgentTools } from "@/lib/agent/tools";
+import {
+  finishPrinting,
+  setPrintDuration,
+  startPrinting,
+} from "@/lib/critical-actions/production";
+import {
+  moveToAnotherPrinter,
+  schedulePaidOrder,
+} from "@/lib/critical-actions/schedule-order";
 import { db } from "@/lib/db";
 import { resetDemoData } from "@/lib/demo/seed-data";
 import { assessOrder } from "@/lib/orders/feasibility";
-import { rejectOrder } from "@/lib/orders/reject-order";
+import { cancelOwnOrder, rejectOrder } from "@/lib/orders/reject-order";
+import { createCheckout, applyPaymentResult } from "@/lib/payments/service";
 import { getBuyerOrderDetail, getOrderDetail } from "@/lib/queries";
+import { getSellerDashboard } from "@/lib/queries/seller";
 import { editPendingQuotation } from "@/lib/quotations/edit-quotation";
 import { findSlotConflict } from "@/lib/scheduling/slot-conflict";
 import { addMinutes } from "@/lib/utils/time";
@@ -232,5 +244,225 @@ describeWithDb("keputusan penjual", () => {
     expect(order.quotations[0].reasoning_summary).toBe(
       "Putih paling dekat dengan putih tulang."
     );
+  });
+});
+
+describeWithDb("pesanan yang sudah ditagih atau dibayar", () => {
+  beforeEach(async () => {
+    delete process.env.MIDTRANS_SERVER_KEY;
+    await resetDemoData(db);
+    await db.machineSchedule.deleteMany();
+    await db.filament.updateMany({ data: { reserved_grams: 0 } });
+  });
+  afterAll(() => resetDemoData(db));
+
+  const load = () =>
+    db.order.findUniqueOrThrow({
+      where: { order_code: "ORD-2026-0005" },
+      include: {
+        payments: true,
+        refund: true,
+        schedules: { include: { printer: true } },
+        quotations: true,
+      },
+    });
+
+  async function pay() {
+    const order = await load();
+    const { payment_id } = await createCheckout({
+      orderId: order.id,
+      customerId: order.customer_id,
+      option: "FULL",
+      origin: "http://localhost",
+    });
+    await applyPaymentResult(payment_id, "PAID", "simulasi");
+    return load();
+  }
+
+  /** Menggeser jadwal pesanan ke waktu lain. */
+  const shift = (id: string, startsIn: number, endsIn: number) =>
+    db.machineSchedule.update({
+      where: { id },
+      data: {
+        starts_at: addMinutes(new Date(), startsIn),
+        ends_at: addMinutes(new Date(), endsIn),
+      },
+    });
+
+  const reserve = async (printer_id: string, startsIn: number, endsIn: number) => {
+    const quotation = await pendingQuotation();
+    return db.machineSchedule.create({
+      data: {
+        printer_id,
+        order_id: quotation.order_id,
+        quotation_id: quotation.id,
+        starts_at: addMinutes(new Date(), startsIn),
+        ends_at: addMinutes(new Date(), endsIn),
+        reserved_grams: 0,
+      },
+    });
+  };
+
+  it.each([undefined, 60])(
+    "mulai lebih awal memindah jadwal ke sekarang (durasi %s)",
+    async (estimated_minutes) => {
+      const order = await pay();
+      await shift(order.schedules[0].id, 1440, 2880);
+      await startPrinting(order.id, { estimated_minutes });
+      const { schedules, quotations } = await load();
+      const minutes = estimated_minutes ?? quotations[0].max_print_minutes;
+      expect(Math.abs(schedules[0].starts_at.getTime() - Date.now())).toBeLessThan(60_000);
+      expect(
+        schedules[0].ends_at.getTime() - schedules[0].starts_at.getTime()
+      ).toBe(minutes * 60_000);
+      await setPrintDuration(order.id, 30);
+      await finishPrinting(order.id, { filament_grams: 10, print_minutes: 30 });
+    }
+  );
+
+  it("menolak mulai lebih awal bila menabrak pesanan lain", async () => {
+    const order = await pay();
+    await shift(order.schedules[0].id, 1440, 2880);
+    await reserve(order.schedules[0].printer_id, 20, 600);
+    await expect(
+      startPrinting(order.id, { estimated_minutes: 60 })
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect((await load()).status).toBe("CONFIRMED");
+  });
+
+  it("mesin yang cetakannya molor tidak dianggap kosong", async () => {
+    const order = await pay();
+    await startPrinting(order.id);
+    const { printer_id, id } = order.schedules[0];
+    await shift(id, -120, -10);
+    const conflict = await findSlotConflict(db, {
+      printer_id,
+      start: new Date(),
+      duration_minutes: 30,
+      material_code: order.material_code,
+      deadline: addMinutes(new Date(), 5 * 1440),
+      box: null,
+    });
+    expect(conflict).not.toBeNull();
+    const own = conflict!.suggestions.find((s) => s.printer_id === printer_id);
+    if (own) {
+      expect(new Date(own.start).getTime()).toBeGreaterThan(Date.now() + 60_000);
+    }
+  });
+
+  it("mesin rusak: tidak bisa mulai, tetapi bisa dipindah", async () => {
+    const order = await pay();
+    const broken = order.schedules[0].printer_id;
+    await db.printer.update({ where: { id: broken }, data: { status: "MAINTENANCE" } });
+    await expect(startPrinting(order.id)).rejects.toThrow(/tidak siap/);
+    expect((await getSellerDashboard()).decisions[0]).toMatchObject({
+      order_id: order.id,
+      action: "Pindahkan mesin",
+    });
+
+    await db.printer.updateMany({
+      where: { id: { not: broken } },
+      data: { status: "ACTIVE", supported_materials: { push: order.material_code } },
+    });
+    await moveToAnotherPrinter(order.id);
+    const moved = await load();
+    expect(moved.schedules).toHaveLength(1);
+    expect(moved.schedules[0].printer_id).not.toBe(broken);
+    expect(moved.quotations[0].printer_id).toBe(moved.schedules[0].printer_id);
+    await startPrinting(order.id);
+
+    await moveToAnotherPrinter(order.id).catch(() => null);
+    await db.printer.updateMany({ data: { status: "OFFLINE" } });
+    await expect(moveToAnotherPrinter(order.id)).rejects.toThrow(/mesin lain/);
+  });
+
+  it("pembatalan penjual melepas mesin dan stok, lalu mengembalikan semua uang", async () => {
+    const order = await pay();
+    await startPrinting(order.id);
+    await rejectOrder(order.id, { rejected_by: "Rina", reason: "Mesin rusak." });
+    const after = await load();
+    expect(after.status).toBe("CANCELLED");
+    expect(after.schedules[0].status).toBe("CANCELLED");
+    expect(after.refund).toMatchObject({
+      status: "AWAITING_BUYER",
+      amount_idr: after.payments[0].amount_idr,
+    });
+    const reserved = await db.filament.aggregate({ _sum: { reserved_grams: true } });
+    expect(Number(reserved._sum.reserved_grams)).toBe(0);
+    const seen = await getBuyerOrderDetail(order.id, order.customer_id);
+    expect(seen.refund?.amount_idr).toBe(after.payments[0].amount_idr);
+  });
+
+  it("pembeli hanya bisa membatalkan pesanannya sendiri yang belum dibayar", async () => {
+    const order = await load();
+    await expect(
+      cancelOwnOrder(order.id, (await pendingQuotation()).order.customer_id === order.customer_id
+        ? "00000000-0000-4000-8000-000000000000"
+        : (await pendingQuotation()).order.customer_id)
+    ).rejects.toMatchObject({ statusCode: 404 });
+    const { payment_id } = await createCheckout({
+      orderId: order.id,
+      customerId: order.customer_id,
+      option: "DOWN_PAYMENT",
+      origin: "http://localhost",
+    });
+    await cancelOwnOrder(order.id, order.customer_id);
+    expect((await load()).payments[0].status).toBe("CANCELLED");
+
+    // Uang yang menyusul setelah pembatalan tetap dikembalikan penuh.
+    await applyPaymentResult(payment_id, "PAID", "simulasi");
+    const late = await load();
+    expect(late.status).toBe("CANCELLED");
+    expect(late.schedules).toHaveLength(0);
+    expect(late.refund?.amount_idr).toBe(late.payments[0].amount_idr);
+    await expect(schedulePaidOrder(order.id)).rejects.toBeTruthy();
+  });
+
+  it("pembeli tidak bisa membatalkan setelah membayar", async () => {
+    const order = await pay();
+    await expect(
+      cancelOwnOrder(order.id, order.customer_id)
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("menyebut tanggal lewat, bukan mesin penuh", async () => {
+    const order = await load();
+    await db.order.update({
+      where: { id: order.id },
+      data: { deadline: addMinutes(new Date(), -5) },
+    });
+    const seen = await getBuyerOrderDetail(order.id, order.customer_id);
+    expect(seen.payment_problem).toContain("sudah lewat");
+  });
+
+  it("agen tidak bisa mengganti file 3D pembeli", async () => {
+    const quotation = await pendingQuotation();
+    const { generate_3d_model_with_sculta } = createAgentTools({
+      runId: quotation.agent_run_id,
+      orderId: quotation.order_id,
+    });
+    const result = await generate_3d_model_with_sculta.execute!(
+      { sculta_pipe: "box 20 20 20", file_name: "kotak" } as never,
+      { toolCallId: "tes", messages: [] }
+    );
+    expect(JSON.stringify(result)).toContain("tidak boleh diganti");
+    expect((await pendingQuotation()).order.model_file_id).toBe(
+      quotation.order.model_file_id
+    );
+  });
+
+  it("agen yang dimulai bersamaan hanya berjalan sekali", async () => {
+    const { id } = await load();
+    await db.order.update({ where: { id }, data: { status: "DRAFT" } });
+    const llm = {
+      provider: "custom",
+      api_key: "tes",
+      base_url: "http://127.0.0.1:1",
+      model: "tes",
+    } as never;
+    const results = await Promise.allSettled(
+      [1, 2, 3].map(() => startOrderAgentRun(id, llm))
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   });
 });

@@ -1,4 +1,4 @@
-const MAX_ATTEMPTS = 8;
+const MAX_ATTEMPTS = 12;
 
 function yearPrefix(kind: "ORD" | "QT"): string {
   return `${kind}-${new Date().getUTCFullYear()}-`;
@@ -28,6 +28,10 @@ export async function createWithNextCode<T>(
       if (!taken || attempt >= MAX_ATTEMPTS) {
         throw err;
       }
+      // Jeda acak supaya yang berebut tidak bertabrakan lagi di nomor berikutnya.
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.random() * 25 * attempt)
+      );
     }
   }
 }

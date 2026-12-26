@@ -36,7 +36,9 @@ function headline(order: BuyerOrderCard): [title: string, text: string] {
   if (order.refund_idr) {
     return [
       `Ada kembalian ${formatIdr(order.refund_idr)}`,
-      "Harga akhirnya lebih murah dari yang kamu bayar. Konfirmasi dulu supaya uangnya dikirim.",
+      order.status === "CANCELLED"
+        ? "Pesanannya dibatalkan. Isi rekeningmu supaya uangnya dikirim."
+        : "Harga akhirnya lebih murah dari yang kamu bayar. Konfirmasi dulu supaya uangnya dikirim.",
     ];
   }
   if (order.balance_idr) {

@@ -164,7 +164,7 @@ export default async function DashboardPage() {
           <Stat
             label="Sedang dicetak"
             value={String(printing.length)}
-            note={`dari ${printers.total} mesin${printers.maintenance ? `, ${printers.maintenance} tidak ready` : ""}`}
+            note={`dari ${printers.total} mesin${printers.maintenance ? `, ${printers.maintenance} tidak siap` : ""}`}
             href="/schedule"
           />
           <Stat

@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { busySlotWhere } from "@/lib/scheduling/busy";
 
-function isExclusionViolation(err: unknown): boolean {
+export function isExclusionViolation(err: unknown): boolean {
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === "P2002") {
       return true;
@@ -25,12 +26,7 @@ type Slot = { printer_id: string; start: Date; end: Date };
 
 export async function assertSlotFree(tx: Prisma.TransactionClient, slot: Slot) {
   const conflicting = await tx.machineSchedule.findFirst({
-    where: {
-      printer_id: slot.printer_id,
-      status: { not: "CANCELLED" },
-      starts_at: { lt: slot.end },
-      ends_at: { gt: slot.start },
-    },
+    where: busySlotWhere(slot),
     include: { printer: true },
   });
 

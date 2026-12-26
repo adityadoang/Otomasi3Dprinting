@@ -1,6 +1,10 @@
 import { UnsupportedFormatError } from "@/lib/errors";
 import type { ParsedMesh } from "./types";
 
+// File 20 MB yang wajar berisi sekitar 400 ribu segitiga. Tanpa batas ini satu
+// face dengan jutaan titik bisa membekukan server.
+const MAX_TRIANGLES = 1_000_000;
+
 function parseFaceVertexIndex(token: string, vertexCount: number): number {
   const indexPart = token.split("/")[0];
   if (!indexPart) {
@@ -50,6 +54,12 @@ export function parseObj(text: string): ParsedMesh {
       if (parts.length < 3) {
         throw new UnsupportedFormatError(
           "Face OBJ harus memiliki minimal 3 vertex."
+        );
+      }
+
+      if (triangleCoords.length / 9 + parts.length - 2 > MAX_TRIANGLES) {
+        throw new UnsupportedFormatError(
+          "Model OBJ terlalu rumit. Kurangi jumlah segitiganya sampai di bawah 1 juta."
         );
       }
 

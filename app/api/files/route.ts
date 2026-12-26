@@ -7,6 +7,7 @@ import {
   registerStoredModelFile,
   saveUploadedModelFile,
 } from "@/lib/files/upload-file";
+import { assertRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ const registerSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     const user = await requireUser();
+    assertRateLimit(`upload:${user.id}`, "unggahan", 20);
 
     if (request.headers.get("content-type")?.startsWith("application/json")) {
       const parsed = registerSchema.safeParse(

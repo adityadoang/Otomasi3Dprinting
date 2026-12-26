@@ -17,7 +17,8 @@ const FILTERS: { label: string; statuses: string[] | null }[] = [
   { label: "Menunggu pembayaran", statuses: ["AWAITING_PAYMENT"] },
   { label: "Produksi", statuses: ["CONFIRMED", "PRINTING"] },
   { label: "Siap diambil", statuses: ["READY"] },
-  { label: "Selesai", statuses: ["COMPLETED", "CANCELLED"] },
+  { label: "Selesai", statuses: ["COMPLETED"] },
+  { label: "Dibatalkan", statuses: ["CANCELLED"] },
 ];
 
 export function OrdersDashboard({

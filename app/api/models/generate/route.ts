@@ -2,7 +2,7 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
 import { requireUser } from "@/lib/auth/current-user";
-import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { claimModelFile } from "@/lib/files/access";
 import type { TargetDimensionsInput } from "@/lib/geometry/postprocess-types";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -20,6 +20,8 @@ import { newStoredName, saveFile } from "@/lib/storage";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
+const MAX_PROMPT_CHARS = 2000;
+const MAX_SCULTA_PIPE_CHARS = 50_000;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME = new Map<string, string>([
   ["image/png", ".png"],
@@ -79,6 +81,16 @@ export async function POST(request: NextRequest) {
     const prompt = typeof promptEntry === "string" ? promptEntry.trim() : "";
     const scultaPipe =
       typeof scultaEntry === "string" ? scultaEntry.trim() : "";
+    if (
+      prompt.length > MAX_PROMPT_CHARS ||
+      scultaPipe.length > MAX_SCULTA_PIPE_CHARS
+    ) {
+      throw new AppError(
+        ERROR_CODES.VALIDATION_ERROR,
+        `Deskripsi model paling panjang ${MAX_PROMPT_CHARS} karakter.`,
+        400
+      );
+    }
     const engineMode: EngineMode =
       engineEntry === "neural" || engineEntry === "sculta"
         ? engineEntry

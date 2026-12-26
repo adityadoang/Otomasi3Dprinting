@@ -79,6 +79,7 @@ export async function runDemoScenario(llmOverride?: LlmOverride): Promise<{
       where: { id: orderId },
       data: {
         status: "PROCESSING",
+        reject_reason: null,
         // Deadline digeser supaya skenario tetap bisa dijadwalkan kapan pun dijalankan.
         deadline: wibDaysFromNow(5, 17),
       },

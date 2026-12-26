@@ -12,6 +12,13 @@ export async function checkFulfillable(input: {
   deadline: Date;
   box: BoundingBoxMm | null;
 }): Promise<{ finish: Date | null; problem: string | null }> {
+  if (input.deadline <= new Date()) {
+    return {
+      finish: null,
+      problem:
+        "Tanggal yang kamu minta sudah lewat. Batalkan pesanan ini, lalu buat pesanan baru dengan tanggal yang baru.",
+    };
+  }
   const filaments = await db.filament.findMany({
     where: {
       material_code: input.material_code,

@@ -4,10 +4,11 @@ import { z } from "zod";
 import { runAgent } from "@/lib/agent/orchestrator";
 import { startAgentForBuyer } from "@/lib/agent/start-order-agent";
 import { requireCustomerId, requireUser } from "@/lib/auth/current-user";
-import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
 import { assertCanUseModelFile } from "@/lib/files/access";
 import { createOrder } from "@/lib/orders/create-order";
 import { listOrders } from "@/lib/queries";
+import { assertRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 // Agen berjalan lewat after(), jadi durasinya ikut dihitung di sini.
@@ -30,13 +31,13 @@ const createOrderSchema = z.object({
   customer_id: z.string().uuid("Pelanggan tidak valid.").optional(),
   model_file_id: z.string().uuid("ID file model tidak valid.").nullable().optional(),
   material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"]),
-  color_name: z.string().min(1, "Warna wajib diisi.").max(50),
+  color_name: z.string().trim().min(1, "Warna wajib diisi.").max(50),
   quantity: z.number().int().min(1, "Jumlah minimal 1.").max(500),
   post_processing: z
     .enum(["NONE", "BASIC_SANDING", "PAINTING", "ASSEMBLY"])
     .default("NONE"),
   deadline: z.string().datetime({ offset: true }),
-  notes: z.string().max(2000).nullable().optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -75,6 +76,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const user = await requireUser();
+    assertRateLimit(`order:${user.id}`, "pesanan");
     const rawBody: unknown = await request.json();
     const parsed = createOrderSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -87,6 +89,14 @@ export async function POST(request: NextRequest) {
           },
         },
         { status: 400 }
+      );
+    }
+
+    if (!parsed.data.model_file_id && !parsed.data.notes) {
+      throw new AppError(
+        ERROR_CODES.VALIDATION_ERROR,
+        "Unggah file 3D atau tulis benda yang ingin dicetak.",
+        400
       );
     }
 

@@ -1,7 +1,7 @@
 import type { OrderStatus } from "@prisma/client";
 import { z } from "zod";
 import { isRunAbandoned } from "@/lib/agent/start-order-agent";
-import { forSeller } from "@/lib/customers/privacy";
+import { forSeller, refundForSeller } from "@/lib/customers/privacy";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { downPaymentOf, paidTotal } from "@/lib/payments/balance";
@@ -215,7 +215,7 @@ export async function getOrderDetail(orderId: string) {
       quotations: {
         orderBy: { created_at: "desc" },
         include: {
-          printer: { select: { id: true, name: true } },
+          printer: { select: { id: true, name: true, status: true } },
           schedule: true,
         },
       },
@@ -407,13 +407,16 @@ export async function getOrderDetail(orderId: string) {
         paid_at: p.paid_at?.toISOString() ?? null,
       })),
     refund: order.refund
-      ? {
-          status: order.refund.status,
-          amount_idr: order.refund.amount_idr,
-          bank_name: order.refund.bank_name,
-          account_no: order.refund.account_no,
-          holder_name: order.refund.holder_name,
-        }
+      ? refundForSeller(
+          {
+            status: order.refund.status,
+            amount_idr: order.refund.amount_idr,
+            bank_name: order.refund.bank_name,
+            account_no: order.refund.account_no,
+            holder_name: order.refund.holder_name,
+          },
+          order.customer
+        )
       : null,
     can_restart_agent:
       order.status === "PROCESSING" && isRunAbandoned(order.agent_runs[0]),

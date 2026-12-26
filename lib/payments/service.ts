@@ -128,7 +128,7 @@ export async function createCheckout(input: {
   // Tagihan lama bisa saja sudah dibayar tanpa notifikasinya sampai.
   await syncOrderPayments(order.id);
 
-  if (input.option !== "BALANCE") {
+  if (input.option !== "BALANCE" && order.status === "AWAITING_PAYMENT") {
     const { problem } = await checkFulfillable({
       ...quotation,
       max_filament_grams: Number(quotation.max_filament_grams),

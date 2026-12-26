@@ -56,6 +56,19 @@ export async function startOrderAgentRun(
   const modelName = previewModelName(llmOverride);
 
   const agentRun = await db.$transaction(async (tx) => {
+    // Hanya satu permintaan yang menang bila tombolnya ditekan bersamaan.
+    const { count } = await tx.order.updateMany({
+      where: { id: order.id, status: order.status, updated_at: order.updated_at },
+      data: { status: "PROCESSING" },
+    });
+    if (count === 0) {
+      throw new AppError(
+        ERROR_CODES.INVALID_STATE,
+        "Agen baru saja dijalankan untuk pesanan ini. Muat ulang halamannya.",
+        409
+      );
+    }
+
     await tx.agentRun.updateMany({
       where: { order_id: order.id, status: "RUNNING" },
       data: {
@@ -63,11 +76,6 @@ export async function startOrderAgentRun(
         failure_reason: "Run terputus sebelum selesai.",
         finished_at: new Date(),
       },
-    });
-
-    await tx.order.update({
-      where: { id: order.id },
-      data: { status: "PROCESSING" },
     });
 
     return tx.agentRun.create({
@@ -92,9 +100,15 @@ const MAX_UNPAID_AUTO_RUNS = 10;
 /** Agen langsung menghitung pesanan pembeli; null berarti menunggu penjual. */
 export async function startAgentForBuyer(orderId: string, customerId: string) {
   try {
+    const { order_code } = await db.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { order_code: true },
+    });
+    // Dihitung menurut nomor pesanan supaya pesanan serentak tidak saling lolos.
     const unpaid = await db.order.count({
       where: {
         customer_id: customerId,
+        order_code: { lte: order_code },
         status: {
           in: ["DRAFT", "PROCESSING", "AWAITING_APPROVAL", "AWAITING_PAYMENT"],
         },

@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { Check } from "lucide-react";
 import { StatusBadge } from "@/components/agent-trace/StatusBadge";
+import { CancelOrderButton } from "@/components/buyer/CancelOrderButton";
 import { OrderSync } from "@/components/buyer/OrderSync";
 import { BalanceCard, FirstPaymentCard } from "@/components/buyer/PaymentCard";
 import { RefundCard } from "@/components/buyer/RefundCard";
 import { LayerStack } from "@/components/shared/LayerStack";
 import { Panel, pillPrimary, Row } from "@/components/shared/ui";
+import { BUYER_CANCELLABLE_STATUSES } from "@/lib/orders/statuses";
 import type { BuyerOrderDetail } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import {
@@ -45,10 +47,19 @@ function timeline(order: BuyerOrderDetail): Step[] {
     return [
       { label: "Pesanan dikirim", time: order.created_at, done: true },
       {
-        label: order.reject_reason ? "Ditolak penjual" : "Dibatalkan",
+        label: order.reject_reason ? "Dibatalkan penjual" : "Kamu batalkan",
         time: null,
         done: true,
       },
+      ...(order.refund
+        ? [
+            {
+              label: "Kembalian dikirim",
+              time: order.refund.sent_at,
+              done: order.refund.status === "SENT",
+            },
+          ]
+        : []),
     ];
   }
   const bill = order.bill;
@@ -186,7 +197,7 @@ function PaymentSummary({ order }: { order: BuyerOrderDetail }) {
 
 function PriceBasis({ order }: { order: BuyerOrderDetail }) {
   const bill = order.bill;
-  if (!bill) {
+  if (!bill || order.status === "CANCELLED") {
     return null;
   }
   const finished =
@@ -377,7 +388,7 @@ export function BuyerOrderView({
         <div className="min-w-0 max-lg:contents lg:space-y-4">
           {order.status === "CANCELLED" && order.reject_reason && (
             <Panel>
-              <h2 className="font-semibold">Pesanan ditolak penjual</h2>
+              <h2 className="font-semibold">Pesanan dibatalkan penjual</h2>
               <p className="mt-2 text-sm whitespace-pre-wrap text-neutral-700">
                 {order.reject_reason}
               </p>
@@ -386,7 +397,9 @@ export function BuyerOrderView({
               </Link>
             </Panel>
           )}
-          {order.bill && order.color_request && (
+          {order.bill &&
+            order.color_request &&
+            order.status !== "CANCELLED" && (
             <Panel>
               <h2 className="font-semibold">Warna terdekat dari stok</h2>
               <div className="mt-3 flex items-center gap-3">
@@ -432,6 +445,7 @@ export function BuyerOrderView({
               refund={order.refund}
               finalPrice={finalPrice}
               paid={order.paid_idr}
+              cancelled={order.status === "CANCELLED"}
             />
           )}
           <FinishCard order={order} />
@@ -480,6 +494,9 @@ export function BuyerOrderView({
               ))}
             </ol>
           </Panel>
+          {BUYER_CANCELLABLE_STATUSES.includes(order.status) && (
+            <CancelOrderButton orderId={order.id} />
+          )}
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import type { MaterialCode, Prisma } from "@prisma/client";
 import type { BoundingBoxMm } from "@/lib/geometry/types";
 import { addMinutes, formatWibDateTime } from "@/lib/utils/time";
+import { busySlotWhere, busyUntil } from "./busy";
 import { findFreeSlots } from "./find-slots";
 
 const START_STEP_MINUTES = 5;
@@ -36,12 +37,11 @@ export async function findSlotConflict(
   }
 ): Promise<SlotConflict | null> {
   const busy = await client.machineSchedule.findFirst({
-    where: {
+    where: busySlotWhere({
       printer_id: input.printer_id,
-      status: { not: "CANCELLED" },
-      starts_at: { lt: addMinutes(input.start, input.duration_minutes) },
-      ends_at: { gt: input.start },
-    },
+      start: input.start,
+      end: addMinutes(input.start, input.duration_minutes),
+    }),
     orderBy: { ends_at: "desc" },
     include: { printer: { select: { name: true } } },
   });
@@ -64,7 +64,7 @@ export async function findSlotConflict(
   );
   return {
     printer_name: busy.printer.name,
-    busy_until: busy.ends_at.toISOString(),
+    busy_until: busyUntil(busy).toISOString(),
     suggestions: [same, other].flatMap((slot) =>
       slot
         ? [
