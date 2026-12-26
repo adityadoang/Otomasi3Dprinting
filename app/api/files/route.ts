@@ -17,7 +17,7 @@ const registerSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    await requireUser();
+    const user = await requireUser();
 
     if (request.headers.get("content-type")?.startsWith("application/json")) {
       const parsed = registerSchema.safeParse(
@@ -36,7 +36,8 @@ export async function POST(request: NextRequest) {
       }
       const registered = await registerStoredModelFile(
         parsed.data.stored_name,
-        parsed.data.original_name
+        parsed.data.original_name,
+        user.id
       );
       return NextResponse.json(registered, { status: 201 });
     }
@@ -72,7 +73,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await saveUploadedModelFile(fileEntry);
+    const result = await saveUploadedModelFile(fileEntry, user.id);
     return NextResponse.json(result, { status: 201 });
   } catch (err: unknown) {
     const { body, status } = toErrorResponse(err);

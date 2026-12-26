@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth/current-user";
 import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { assertCanReadFile } from "@/lib/files/access";
 import { contentTypeFor, openFile } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -11,8 +12,9 @@ export async function GET(
   context: { params: Promise<{ name: string }> }
 ) {
   try {
-    await requireUser();
+    const user = await requireUser();
     const { name } = await context.params;
+    await assertCanReadFile(user, name);
     const file = await openFile(name);
     if (!file) {
       throw new AppError(ERROR_CODES.NOT_FOUND, "File tidak ditemukan.", 404);

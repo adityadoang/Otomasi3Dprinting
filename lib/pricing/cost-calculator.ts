@@ -6,6 +6,12 @@ import {
   type PricingSettings,
 } from "./constants";
 
+/**
+ * `normal` untuk perkiraan dan harga akhir, `ceiling` untuk harga maksimal
+ * yang dikunci saat penawaran dibuat.
+ */
+export type PriceBasis = "normal" | "ceiling";
+
 export type CalculateCostInput = {
   filament_grams_total: number;
   price_per_gram_idr: number;
@@ -14,6 +20,9 @@ export type CalculateCostInput = {
   margin_percent: number;
   settings: PricingSettings;
   printer_kw?: number;
+  basis?: PriceBasis;
+  /** Biaya persiapan yang sebenarnya, bila berbeda dari pengaturan. */
+  setup_fee_idr?: number;
 };
 
 export type CalculateCostOutput = {
@@ -21,6 +30,7 @@ export type CalculateCostOutput = {
     filament: number;
     electricity: number;
     machine_depreciation: number;
+    setup: number;
     labor_post_processing: number;
     failure_buffer: number;
   };
@@ -56,35 +66,66 @@ function finishingLaborIdr(
   }
 }
 
+/** Harga satuan untuk tiap basis. Batas tertinggi tidak pernah di bawah normal. */
+export function ratesFor(
+  settings: PricingSettings,
+  basis: PriceBasis,
+  printerKw = DEFAULT_PRINTER_KW
+) {
+  const normal = {
+    electricity_per_hour: printerKw * settings.electricity_tariff_idr_per_kwh,
+    machine_per_hour: settings.machine_depreciation_idr_per_hour,
+    setup_fee: settings.setup_fee_idr,
+    failure_percent: settings.failure_buffer_percent,
+  };
+  if (basis === "normal") {
+    return normal;
+  }
+  return {
+    electricity_per_hour: Math.max(
+      normal.electricity_per_hour,
+      settings.electricity_ceiling_idr_per_hour
+    ),
+    machine_per_hour: Math.max(
+      normal.machine_per_hour,
+      settings.machine_ceiling_idr_per_hour
+    ),
+    setup_fee: Math.max(normal.setup_fee, settings.setup_fee_ceiling_idr),
+    failure_percent: Math.max(
+      normal.failure_percent,
+      settings.failure_buffer_ceiling_percent
+    ),
+  };
+}
+
 export function calculateCost(input: CalculateCostInput): CalculateCostOutput {
   const hours = input.print_minutes_total / 60;
-  const printerKw = input.printer_kw ?? DEFAULT_PRINTER_KW;
+  const rates = ratesFor(
+    input.settings,
+    input.basis ?? "normal",
+    input.printer_kw
+  );
 
   const filament = Math.round(
     input.filament_grams_total * input.price_per_gram_idr
   );
-  const electricity = Math.round(
-    hours * printerKw * input.settings.electricity_tariff_idr_per_kwh
-  );
-  const machineDepreciation = Math.round(
-    hours * input.settings.machine_depreciation_idr_per_hour
-  );
+  const electricity = Math.round(hours * rates.electricity_per_hour);
+  const machineDepreciation = Math.round(hours * rates.machine_per_hour);
+  const setup = Math.round(input.setup_fee_idr ?? rates.setup_fee);
   const laborPostProcessing = finishingLaborIdr(
     input.post_processing,
     input.settings
   );
 
   const subtotal =
-    filament + electricity + machineDepreciation + laborPostProcessing;
-  const failureBuffer = Math.round(
-    subtotal * (input.settings.failure_buffer_percent / 100)
-  );
+    filament + electricity + machineDepreciation + setup + laborPostProcessing;
+  const failureBuffer = Math.round(subtotal * (rates.failure_percent / 100));
   const hppIdr = subtotal + failureBuffer;
   const suggestedPriceIdr = Math.round(
     hppIdr * (1 + input.margin_percent / 100)
   );
   const roundedPriceIdr = roundUpToMultiple(
-    suggestedPriceIdr,
+    Math.max(suggestedPriceIdr, input.settings.minimum_order_idr),
     input.settings.price_rounding_idr
   );
 
@@ -93,6 +134,7 @@ export function calculateCost(input: CalculateCostInput): CalculateCostOutput {
       filament,
       electricity,
       machine_depreciation: machineDepreciation,
+      setup,
       labor_post_processing: laborPostProcessing,
       failure_buffer: failureBuffer,
     },

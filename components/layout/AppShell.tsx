@@ -10,6 +10,7 @@ import {
   Package,
   Play,
   Spool,
+  Tag,
 } from "lucide-react";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 import { LlmSettingsDialog } from "@/components/settings/LlmSettingsDialog";
@@ -21,6 +22,7 @@ const SELLER_NAV = [
   { href: "/orders", label: "Pesanan", icon: Package },
   { href: "/schedule", label: "Jadwal Mesin", icon: CalendarDays },
   { href: "/inventory", label: "Stok Filamen", icon: Spool },
+  { href: "/pricing", label: "Pengaturan Harga", icon: Tag },
   { href: "/demo", label: "Demo", icon: Play },
   { href: "/about", label: "Tentang", icon: Info },
 ];

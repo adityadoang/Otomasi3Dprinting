@@ -5,6 +5,7 @@ import { runAgent } from "@/lib/agent/orchestrator";
 import { startAgentForBuyer } from "@/lib/agent/start-order-agent";
 import { requireCustomerId, requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { assertCanUseModelFile } from "@/lib/files/access";
 import { createOrder } from "@/lib/orders/create-order";
 import { listOrders } from "@/lib/queries";
 
@@ -104,6 +105,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (parsed.data.model_file_id) {
+      await assertCanUseModelFile(user, parsed.data.model_file_id);
+    }
     const created = await createOrder({
       ...parsed.data,
       customer_id: customerId,

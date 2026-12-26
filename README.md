@@ -4,7 +4,7 @@ Asisten pra-produksi untuk jasa 3D printing custom. Agen AI mengukur model 3D, m
 
 Dibuat untuk Tech League 2026, cabang Software Development.
 
-- Aplikasi: _[PrintFlow Agent](http://blaterk.rakuhatoru.cloud/)_
+- Aplikasi: _[PrintFlow Agent](https://blaterk.rakuhatoru.cloud/)_
 
 ## Key features
 
@@ -35,6 +35,7 @@ Dibuat untuk Tech League 2026, cabang Software Development.
 | `/dashboard` | Penjual | Ringkasan hari ini |
 | `/schedule` | Penjual | Jadwal mesin |
 | `/inventory` | Penjual | Stok filamen, tambah filamen, dan catat pembelian |
+| `/pricing` | Penjual | Harga normal dan tertinggi, margin, harga minimum, dan biaya finishing |
 | `/demo` | Penjual | Menjalankan skenario demo dan mengembalikan data contoh |
 
 ## Tech stack
@@ -60,7 +61,7 @@ Salin `.env.example` menjadi `.env`, lalu isi. Di Vercel, isi lewat dashboard En
 | `GOOGLE_GENERATIVE_AI_API_KEY` | Salah satu LLM | API key Gemini |
 | `GOOGLE_GENERATIVE_AI_MODEL` | Tidak | Bawaan `gemini-3.8-flash` |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | Salah satu LLM | Alternatif OpenAI |
-| `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY`, `CUSTOM_LLM_MODEL` | Salah satu LLM | Alternatif kompatibel OpenAI, didahulukan bila ketiganya terisi |
+| `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY`, `CUSTOM_LLM_MODEL` | Salah satu LLM | Alternatif kompatibel OpenAI, didahulukan bila ketiganya terisi. Ollama atau server LLM sendiri hanya bisa diisi di sini, tidak lewat menu di aplikasi |
 | `MIDTRANS_SERVER_KEY` | Tidak | Server key **sandbox** Midtrans. Bila kosong dan mode demo aktif, pembayaran memakai halaman simulasi |
 | `HF_TOKEN` | Tidak | Menambah kuota foto ke 3D di Hugging Face |
 | `DEMO_MODE_ENABLED` | Tidak | `false` mematikan halaman demo dan simulasi pembayaran |

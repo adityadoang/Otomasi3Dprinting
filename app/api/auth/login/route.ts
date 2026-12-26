@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { countLoginAttempt } from "@/lib/auth/login-limit";
 import { setSessionCookie } from "@/lib/auth/session-cookie";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES, toErrorResponse } from "@/lib/errors";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { getClientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -18,15 +19,6 @@ const dummyHash = hashPassword("akun-tidak-terdaftar");
 
 export async function POST(request: NextRequest) {
   try {
-    const rateCheck = checkRateLimit(`login:${getClientIp(request)}`);
-    if (!rateCheck.allowed) {
-      throw new AppError(
-        ERROR_CODES.RATE_LIMITED,
-        `Terlalu banyak percobaan masuk. Coba lagi dalam ${rateCheck.retryAfterSeconds} detik.`,
-        429
-      );
-    }
-
     const parsed = loginSchema.safeParse(
       await request.json().catch(() => null)
     );
@@ -38,6 +30,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const markSuccess = countLoginAttempt(
+      parsed.data.email,
+      getClientIp(request)
+    );
     const user = await db.user.findUnique({
       where: { email: parsed.data.email },
     });
@@ -53,6 +49,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    markSuccess();
     const response = NextResponse.json({ name: user.name, role: user.role });
     setSessionCookie(response, request, user.id);
     return response;

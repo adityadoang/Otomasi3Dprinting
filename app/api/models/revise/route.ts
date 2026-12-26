@@ -3,9 +3,11 @@ import { z } from "zod";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
 import { requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { assertCanReadFile, claimModelFile } from "@/lib/files/access";
 import type { PrintabilityReport } from "@/lib/geometry/postprocess-types";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { reviseModel } from "@/lib/sculta/revise-model";
+import { FILE_URL_PREFIX } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -16,7 +18,7 @@ const reviseRequestSchema = z.object({
     .string()
     .min(1)
     .refine(
-      (val) => val.startsWith("/api/files/") || val.startsWith("/seed/"),
+      (val) => val.startsWith(FILE_URL_PREFIX) || val.startsWith("/seed/"),
       "URL file STL dasar tidak valid."
     ),
   base_original_name: z.string().max(255).optional(),
@@ -89,6 +91,12 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
+    if (data.base_stl_url.startsWith(FILE_URL_PREFIX)) {
+      await assertCanReadFile(
+        user,
+        data.base_stl_url.slice(FILE_URL_PREFIX.length)
+      );
+    }
     const hasDims =
       data.width_mm !== undefined ||
       data.depth_mm !== undefined ||
@@ -152,6 +160,7 @@ export async function POST(request: NextRequest) {
       llmOverride,
     });
 
+    await claimModelFile(revised.file_id, user.id);
     return NextResponse.json(revised, { status: 201 });
   } catch (err: unknown) {
     const errObj =

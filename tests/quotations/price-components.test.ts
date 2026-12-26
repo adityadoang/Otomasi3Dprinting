@@ -5,8 +5,8 @@ import {
   summarizePriceComponents,
 } from "@/lib/quotations/price-components";
 
-describe("per-order 6 price components", () => {
-  it("sums first 5 components as HPP and all 6 as total with margin percent", () => {
+describe("per-order price components", () => {
+  it("menjumlah HPP dan total, data lama tanpa biaya persiapan dianggap 0", () => {
     const components = priceComponentsSchema.parse({
       filament: 10000,
       electricity: 2000,
@@ -20,6 +20,10 @@ describe("per-order 6 price components", () => {
     expect(summary.hpp_idr).toBe(25000);
     expect(summary.total).toBe(35000);
     expect(summary.margin_percent).toBe(40);
+    expect(components.setup).toBe(0);
+    expect(summarizePriceComponents({ ...components, setup: 5000 }).hpp_idr).toBe(
+      30000
+    );
     expect(summary.ceiling).toEqual({
       ...components,
       rounding: 0,
@@ -32,6 +36,7 @@ describe("per-order 6 price components", () => {
       filament: 0,
       electricity: 0,
       machine_depreciation: 0,
+      setup: 0,
       labor_post_processing: 0,
       failure_buffer: 0,
       margin: 5000,

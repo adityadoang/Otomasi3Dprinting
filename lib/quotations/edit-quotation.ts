@@ -5,6 +5,7 @@ import { AppError, ERROR_CODES } from "@/lib/errors";
 import { formatIdr } from "@/lib/utils/money";
 import { addMinutes } from "@/lib/utils/time";
 import {
+  parsePriceComponents,
   type PriceComponents,
   summarizePriceComponents,
 } from "./price-components";
@@ -50,7 +51,12 @@ export async function editPendingQuotation(
       const nextEnd = nextStart
         ? addMinutes(nextStart, existing.max_print_minutes)
         : null;
-      let nextCeiling = existing.price_ceiling_idr;
+      // Hitungan server terkunci: komponen hanya bisa menurunkan harga.
+      const ceiling = existing.price_ceiling_idr;
+      const saved = parsePriceComponents(existing.price_components);
+      let limit = saved
+        ? Math.min(ceiling, summarizePriceComponents(saved).total)
+        : ceiling;
       let nextHpp = existing.hpp_idr;
       let nextMarginPercent = Number(existing.margin_percent);
       let nextPrice = input.max_price_idr ?? existing.max_price_idr;
@@ -60,20 +66,29 @@ export async function editPendingQuotation(
         if (summary.total < 1000) {
           throw new AppError(
             ERROR_CODES.VALIDATION_ERROR,
-            "Total gabungan 6 komponen harga minimal Rp1.000.",
+            "Total komponen harga minimal Rp1.000.",
             400
           );
         }
-        nextCeiling = summary.total;
+        if (summary.total > ceiling) {
+          throw new AppError(
+            ERROR_CODES.VALIDATION_ERROR,
+            `Total komponen tidak boleh melewati hitungan agen, ${formatIdr(ceiling)}.`,
+            400
+          );
+        }
+        limit = summary.total;
         nextHpp = summary.hpp_idr;
-        nextMarginPercent = summary.margin_percent;
+        nextMarginPercent = Math.min(nextMarginPercent, summary.margin_percent);
         nextPrice = input.max_price_idr ?? summary.total;
       }
 
-      if (nextPrice > nextCeiling) {
+      if (nextPrice > limit) {
         throw new AppError(
           ERROR_CODES.VALIDATION_ERROR,
-          `Harga maksimal tidak boleh melewati hitungan agen, ${formatIdr(nextCeiling)}.`,
+          limit < ceiling
+            ? `Harga maksimal tidak boleh melewati total komponen yang kamu simpan, ${formatIdr(limit)}.`
+            : `Harga maksimal tidak boleh melewati hitungan agen, ${formatIdr(ceiling)}.`,
           400
         );
       }
@@ -122,7 +137,7 @@ export async function editPendingQuotation(
       const changes: string[] = [];
       if (input.price_components) {
         changes.push(
-          `price_components diubah -> total ${formatIdr(nextCeiling)}`
+          `price_components diubah -> total ${formatIdr(limit)}`
         );
       }
       if (
@@ -154,7 +169,6 @@ export async function editPendingQuotation(
                 price_components: input.price_components,
                 hpp_idr: nextHpp,
                 margin_percent: nextMarginPercent,
-                price_ceiling_idr: nextCeiling,
               }
             : {}),
           max_price_idr: nextPrice,

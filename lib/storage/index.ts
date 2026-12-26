@@ -4,7 +4,7 @@ import path from "node:path";
 import { get, put } from "@vercel/blob";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 
-const FILE_URL_PREFIX = "/api/files/";
+export const FILE_URL_PREFIX = "/api/files/";
 const BLOB_PREFIX = "uploads/";
 const NAME_PATTERN = /^[0-9a-f-]{36}(-[a-z]+)?\.(stl|obj|glb|png|jpg|webp)$/;
 

@@ -7,6 +7,7 @@ export const ERROR_CODES = {
   UNSUPPORTED_FORMAT: "UNSUPPORTED_FORMAT",
   AGENT_FAILED: "AGENT_FAILED",
   DB_UNAVAILABLE: "DB_UNAVAILABLE",
+  INTERNAL_ERROR: "INTERNAL_ERROR",
   STORAGE_UNAVAILABLE: "STORAGE_UNAVAILABLE",
   UNAUTHORIZED: "UNAUTHORIZED",
   FORBIDDEN: "FORBIDDEN",
@@ -169,6 +170,15 @@ export function formatProviderError(err: unknown): {
   };
 }
 
+function isInvalidTextError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    /invalid byte sequence for encoding|unsupported Unicode escape|22P05|22021/.test(
+      err.message
+    )
+  );
+}
+
 export function toErrorResponse(err: unknown): {
   body: { error: { code: ErrorCode; message: string; details?: Record<string, unknown> } };
   status: number;
@@ -181,6 +191,19 @@ export function toErrorResponse(err: unknown): {
           code: err.code,
           message: err.message,
           ...(err.details !== undefined ? { details: err.details } : {}),
+        },
+      },
+    };
+  }
+
+  // Body yang bukan JSON, atau teks dengan karakter NUL yang ditolak PostgreSQL.
+  if (err instanceof SyntaxError || isInvalidTextError(err)) {
+    return {
+      status: 400,
+      body: {
+        error: {
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: "Data yang dikirim tidak valid.",
         },
       },
     };
@@ -212,14 +235,14 @@ export function toErrorResponse(err: unknown): {
     };
   }
 
-  const message =
-    err instanceof Error ? err.message : "Terjadi kesalahan pada server.";
+  // Detailnya hanya untuk log server, tidak pernah dikirim ke pengguna.
+  console.error("[API]", err);
   return {
     status: 500,
     body: {
       error: {
-        code: ERROR_CODES.DB_UNAVAILABLE,
-        message,
+        code: ERROR_CODES.INTERNAL_ERROR,
+        message: "Terjadi kesalahan di server. Coba lagi beberapa saat lagi.",
       },
     },
   };

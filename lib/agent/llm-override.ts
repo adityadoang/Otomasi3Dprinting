@@ -2,6 +2,29 @@ import { z } from "zod";
 
 export type LlmProvider = "google" | "openai" | "custom";
 
+/**
+ * Server menghubungi alamat ini, jadi hanya penyedia berikut yang boleh dipakai.
+ * Alamat lain, misalnya Ollama, diisi lewat CUSTOM_LLM_BASE_URL di server.
+ */
+const ALLOWED_LLM_ORIGINS = new Set([
+  "https://openrouter.ai",
+  "https://api.groq.com",
+  "https://api.deepseek.com",
+  "https://api.openai.com",
+  "https://generativelanguage.googleapis.com",
+]);
+
+function isAllowedLlmUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return (
+      ALLOWED_LLM_ORIGINS.has(url.origin) && !url.username && !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const llmOverrideSchema = z
   .object({
     provider: z.enum(["google", "openai", "custom"]),
@@ -20,20 +43,12 @@ export const llmOverrideSchema = z
   })
   .superRefine((val, ctx) => {
     if (val.baseUrl && val.baseUrl.length > 0) {
-      try {
-        const parsed = new URL(val.baseUrl);
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: ["baseUrl"],
-            message: "Base URL harus diawali http:// atau https://.",
-          });
-        }
-      } catch {
+      if (!isAllowedLlmUrl(val.baseUrl)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["baseUrl"],
-          message: "Format Base URL tidak valid.",
+          message:
+            "Alamat LLM tidak didukung. Pakai OpenRouter, Groq, DeepSeek, OpenAI, atau Gemini.",
         });
       }
     }
@@ -87,12 +102,5 @@ export const CUSTOM_LLM_PRESETS: CustomLlmPreset[] = [
     baseUrl: "https://api.deepseek.com/v1",
     defaultModel: "deepseek-chat",
     apiKeyHint: "sk-...",
-  },
-  {
-    id: "ollama",
-    label: "Ollama Lokal",
-    baseUrl: "http://localhost:11434/v1",
-    defaultModel: "qwen2.5:14b",
-    apiKeyHint: "ollama",
   },
 ];

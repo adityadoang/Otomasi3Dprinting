@@ -45,7 +45,7 @@ const MODE_LABELS: Record<StoredLlmMode, string> = {
   env: "Default Server (.env.local)",
   google: "Google Gemini (Custom Key)",
   openai: "OpenAI (Custom Key)",
-  custom: "Custom OpenAI-Compatible (OpenRouter / Groq / Ollama / dll.)",
+  custom: "Custom OpenAI-Compatible (OpenRouter / Groq / DeepSeek)",
 };
 
 export function LlmSettingsDialog() {
@@ -201,7 +201,7 @@ export function LlmSettingsDialog() {
               <span>Pengaturan Custom API Key LLM (BYOK)</span>
             </DialogTitle>
             <DialogDescription>
-              Gunakan API key pribadi untuk Gemini, OpenAI, atau endpoint OpenAI-compatible (OpenRouter, Groq, DeepSeek, Ollama).
+              Gunakan API key pribadi untuk Gemini, OpenAI, atau endpoint OpenAI-compatible (OpenRouter, Groq, DeepSeek).
             </DialogDescription>
           </DialogHeader>
 

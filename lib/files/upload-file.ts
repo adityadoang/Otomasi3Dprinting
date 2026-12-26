@@ -35,21 +35,38 @@ function assertSize(size: number) {
   }
 }
 
-export async function saveUploadedModelFile(file: File) {
+export async function saveUploadedModelFile(file: File, userId: string) {
   assertSize(file.size);
   const ext = resolveModelExt(file.name);
   const data = Buffer.from(await file.arrayBuffer());
   const geometry = measureModel(data, ext);
   const storagePath = await saveFile(newStoredName(ext), data);
-  return createModelFile(file.name, storagePath, data.byteLength, geometry);
+  return createModelFile(
+    file.name,
+    storagePath,
+    data.byteLength,
+    geometry,
+    userId
+  );
 }
 
 /** Mencatat model yang sudah diunggah browser langsung ke Vercel Blob. */
 export async function registerStoredModelFile(
   storedName: string,
-  originalName: string
+  originalName: string,
+  userId: string
 ) {
   const ext = resolveModelExt(storedName);
+  const taken = await db.modelFile.count({
+    where: { storage_path: toStoredUrl(storedName) },
+  });
+  if (taken > 0) {
+    throw new AppError(
+      ERROR_CODES.NOT_FOUND,
+      "File yang diunggah tidak ditemukan di penyimpanan.",
+      404
+    );
+  }
   const data = await readFileByName(storedName);
   if (!data) {
     throw new AppError(
@@ -64,7 +81,8 @@ export async function registerStoredModelFile(
     originalName,
     toStoredUrl(storedName),
     data.byteLength,
-    geometry
+    geometry,
+    userId
   );
 }
 
@@ -104,7 +122,8 @@ async function createModelFile(
   originalName: string,
   storagePath: string,
   sizeBytes: number,
-  geometry: GeometryMetadata
+  geometry: GeometryMetadata,
+  userId: string
 ) {
   const created = await db.modelFile.create({
     data: {
@@ -113,6 +132,7 @@ async function createModelFile(
       file_format: geometry.format,
       size_bytes: sizeBytes,
       geometry_metadata: geometry as unknown as Prisma.InputJsonValue,
+      uploaded_by_id: userId,
     },
   });
 

@@ -37,7 +37,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
     await resetDemoData(db);
   });
 
-  // Pot: hitungan agen Rp63.000, harga maksimal Rp72.500.
+  // Pot: hitungan agen Rp70.500, harga maksimal Rp103.000.
   const loadPot = () =>
     db.order.findUniqueOrThrow({
       where: { order_code: "ORD-2026-0005" },
@@ -78,7 +78,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
 
     const order = await loadPot();
     expect(order.status).toBe("CONFIRMED");
-    expect(order.payments.map((p) => p.amount_idr)).toEqual([36250]);
+    expect(order.payments.map((p) => p.amount_idr)).toEqual([51500]);
     expect(order.schedules).toHaveLength(1);
     const orange = await db.filament.findFirstOrThrow({
       where: { color_name: "Oranye" },
@@ -92,7 +92,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
 
     const order = await loadPot();
     expect(order.status).toBe("READY");
-    expect(order.quotations[0].final_price_idr).toBe(63000);
+    expect(order.quotations[0].final_price_idr).toBe(70500);
     expect(order.refund).toBeNull();
     await expect(handOverOrder(order.id)).rejects.toThrow(/belum dibayar/);
 
@@ -100,7 +100,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
     const balance = await db.payment.findUniqueOrThrow({
       where: { id: payment_id },
     });
-    expect(balance.amount_idr).toBe(63000 - 36250);
+    expect(balance.amount_idr).toBe(70500 - 51500);
     await applyPaymentResult(payment_id, "PAID", "simulasi");
     await handOverOrder(order.id);
     expect((await loadPot()).status).toBe("COMPLETED");
@@ -110,7 +110,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
     await pay("FULL");
     await print(400, 2000);
     const order = await loadPot();
-    expect(order.quotations[0].final_price_idr).toBe(72500);
+    expect(order.quotations[0].final_price_idr).toBe(103000);
     expect(order.refund).toBeNull();
     const orange = await db.filament.findFirstOrThrow({
       where: { color_name: "Oranye" },
@@ -129,7 +129,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
     await print(127.5, 404);
 
     const { refund } = await loadPot();
-    expect(refund?.amount_idr).toBe(36250 + 72500 - 63000);
+    expect(refund?.amount_idr).toBe(51500 + 103000 - 70500);
     expect(refund?.status).toBe("AWAITING_BUYER");
   });
 
@@ -160,7 +160,7 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
       where: { quotation_code: "QT-2026-0002" },
     });
     await expect(
-      editPendingQuotation(draft.id, { max_price_idr: 77000 })
+      editPendingQuotation(draft.id, { max_price_idr: draft.price_ceiling_idr + 1 })
     ).rejects.toThrow(/tidak boleh melewati/);
     const lowered = await editPendingQuotation(draft.id, {
       max_price_idr: 70000,
@@ -170,9 +170,58 @@ describe.skipIf(!process.env.DATABASE_URL)("Alur pembayaran", () => {
     await expect(
       db.quotation.update({
         where: { id: draft.id },
-        data: { max_price_idr: 90000 },
+        data: { max_price_idr: draft.price_ceiling_idr + 1 },
       })
     ).rejects.toThrow(/price_never_above_ceiling/);
+  });
+
+  it("komponen harga hanya bisa menurunkan, dan biaya persiapan ada batasnya", async () => {
+    const draft = await db.quotation.findUniqueOrThrow({
+      where: { quotation_code: "QT-2026-0002" },
+    });
+    const parts = {
+      filament: 20000,
+      electricity: 1000,
+      machine_depreciation: 10000,
+      setup: 5000,
+      labor_post_processing: 0,
+      failure_buffer: 2000,
+      margin: 12000,
+    };
+    await expect(
+      editPendingQuotation(draft.id, {
+        price_components: { ...parts, margin: draft.price_ceiling_idr },
+      })
+    ).rejects.toThrow(/tidak boleh melewati hitungan agen/);
+    const edited = await editPendingQuotation(draft.id, {
+      price_components: parts,
+    });
+    expect(edited.max_price_idr).toBe(50000);
+    await expect(
+      editPendingQuotation(draft.id, { max_price_idr: 50001 })
+    ).rejects.toThrow(/total komponen/);
+    const after = await db.quotation.findUniqueOrThrow({
+      where: { id: draft.id },
+    });
+    expect(after.price_ceiling_idr).toBe(draft.price_ceiling_idr);
+
+    await pay("FULL");
+    const { id } = await loadPot();
+    await startPrinting(id);
+    await expect(
+      finishPrinting(id, {
+        filament_grams: 127.5,
+        print_minutes: 404,
+        setup_fee_idr: 7501,
+      })
+    ).rejects.toThrow(/paling tinggi/);
+    await finishPrinting(id, {
+      filament_grams: 127.5,
+      print_minutes: 404,
+      setup_fee_idr: 0,
+    });
+    // Tanpa biaya persiapan Rp5.000, harganya kembali Rp63.000.
+    expect((await loadPot()).quotations[0].final_price_idr).toBe(63000);
   });
 
   it("akun yang mendaftar sendiri bertahan setelah data demo direset", async () => {

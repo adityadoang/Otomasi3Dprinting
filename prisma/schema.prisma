@@ -167,7 +167,8 @@ model User {
   customer_id   String?  @unique @db.Uuid
   created_at    DateTime @default(now())
 
-  customer Customer? @relation(fields: [customer_id], references: [id])
+  customer    Customer?   @relation(fields: [customer_id], references: [id])
+  model_files ModelFile[]
 
   @@map("users")
 }
@@ -180,8 +181,14 @@ model ModelFile {
   size_bytes        Int
   geometry_metadata Json?
   uploaded_at       DateTime @default(now())
+  /// Kosong untuk model contoh dan file lama yang belum dipakai pesanan.
+  uploaded_by_id    String?  @db.Uuid
 
-  orders Order[]
+  uploaded_by User?   @relation(fields: [uploaded_by_id], references: [id], onDelete: SetNull)
+  orders      Order[]
+
+  @@index([uploaded_by_id])
+  @@index([storage_path])
 
   @@map("model_files")
 }

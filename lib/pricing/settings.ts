@@ -1,54 +1,75 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { DEFAULT_PRICING_SETTINGS, type PricingSettings } from "./constants";
+import { ratesFor } from "./cost-calculator";
 
-export const pricingSettingsSchema = z.object({
-  electricity_tariff_idr_per_kwh: z
-    .number()
+const rupiah = (label: string, max: number) =>
+  z
+    .number({ message: `${label} harus berupa angka.` })
     .finite()
-    .min(0, "Tarif listrik minimal 0.")
-    .max(100_000),
-  machine_depreciation_idr_per_hour: z
-    .number()
+    .min(0, `${label} minimal Rp0.`)
+    .max(max, `${label} terlalu besar.`);
+const wholeRupiah = (label: string, max: number) =>
+  rupiah(label, max).int(`${label} harus bilangan bulat.`);
+const percent = (label: string, max: number) =>
+  z
+    .number({ message: `${label} harus berupa angka.` })
     .finite()
-    .min(0, "Depresiasi mesin minimal 0.")
-    .max(1_000_000),
-  failure_buffer_percent: z
-    .number()
-    .finite()
-    .min(0, "Cadangan gagal minimal 0%.")
-    .max(100, "Cadangan gagal maksimal 100%."),
-  price_rounding_idr: z
-    .number()
-    .int("Pembulatan harga harus bilangan bulat.")
-    .min(1, "Pembulatan harga minimal Rp1.")
-    .max(100_000),
-  default_margin_percent: z
-    .number()
-    .finite()
-    .min(0, "Margin minimal 0%.")
-    .max(500, "Margin maksimal 500%."),
-  price_reserve_percent: z
-    .number()
-    .finite()
-    .min(0, "Cadangan harga maksimal minimal 0%.")
-    .max(100, "Cadangan harga maksimal paling tinggi 100%."),
-  post_processing_basic_sanding_idr: z
-    .number()
-    .int("Biaya amplas harus bilangan bulat.")
-    .min(0)
-    .max(10_000_000),
-  post_processing_painting_idr: z
-    .number()
-    .int("Biaya cat harus bilangan bulat.")
-    .min(0)
-    .max(10_000_000),
-  post_processing_assembly_idr: z
-    .number()
-    .int("Biaya rakit harus bilangan bulat.")
-    .min(0)
-    .max(10_000_000),
-});
+    .min(0, `${label} minimal 0%.`)
+    .max(max, `${label} maksimal ${max}%.`);
+
+export const pricingSettingsSchema = z
+  .object({
+    electricity_tariff_idr_per_kwh: rupiah("Tarif listrik", 100_000),
+    electricity_ceiling_idr_per_hour: rupiah("Listrik tertinggi", 100_000),
+    machine_depreciation_idr_per_hour: rupiah("Biaya mesin", 1_000_000),
+    machine_ceiling_idr_per_hour: rupiah("Biaya mesin tertinggi", 1_000_000),
+    setup_fee_idr: wholeRupiah("Biaya persiapan", 10_000_000),
+    setup_fee_ceiling_idr: wholeRupiah("Biaya persiapan tertinggi", 10_000_000),
+    failure_buffer_percent: percent("Cadangan gagal", 100),
+    failure_buffer_ceiling_percent: percent("Cadangan gagal tertinggi", 100),
+    minimum_order_idr: wholeRupiah("Harga minimum", 10_000_000),
+    price_rounding_idr: z
+      .number({ message: "Pembulatan harga harus berupa angka." })
+      .int("Pembulatan harga harus bilangan bulat.")
+      .min(1, "Pembulatan harga minimal Rp1.")
+      .max(100_000, "Pembulatan harga terlalu besar."),
+    default_margin_percent: percent("Margin", 500),
+    price_reserve_percent: percent("Cadangan berat dan waktu", 100),
+    post_processing_basic_sanding_idr: wholeRupiah("Biaya amplas", 10_000_000),
+    post_processing_painting_idr: wholeRupiah("Biaya cat", 10_000_000),
+    post_processing_assembly_idr: wholeRupiah("Biaya rakit", 10_000_000),
+  })
+  .superRefine((value, ctx) => {
+    const normal = ratesFor(value, "normal");
+    const pairs: [keyof PricingSettings, number, string][] = [
+      [
+        "electricity_ceiling_idr_per_hour",
+        Math.floor(normal.electricity_per_hour),
+        "Listrik tertinggi",
+      ],
+      [
+        "machine_ceiling_idr_per_hour",
+        normal.machine_per_hour,
+        "Biaya mesin tertinggi",
+      ],
+      ["setup_fee_ceiling_idr", normal.setup_fee, "Biaya persiapan tertinggi"],
+      [
+        "failure_buffer_ceiling_percent",
+        normal.failure_percent,
+        "Cadangan gagal tertinggi",
+      ],
+    ];
+    for (const [key, floor, label] of pairs) {
+      if (value[key] < floor) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `${label} tidak boleh di bawah angka normalnya.`,
+        });
+      }
+    }
+  });
 
 const SETTING_META: {
   key: keyof PricingSettings;
@@ -59,12 +80,36 @@ const SETTING_META: {
     description: "Tarif listrik per kWh (rumah tangga)",
   },
   {
+    key: "electricity_ceiling_idr_per_hour",
+    description: "Listrik tertinggi per jam, termasuk pemanasan",
+  },
+  {
     key: "machine_depreciation_idr_per_hour",
     description: "Depresiasi mesin per jam",
   },
   {
+    key: "machine_ceiling_idr_per_hour",
+    description: "Biaya mesin tertinggi per jam",
+  },
+  {
+    key: "setup_fee_idr",
+    description: "Biaya persiapan operator per pesanan",
+  },
+  {
+    key: "setup_fee_ceiling_idr",
+    description: "Biaya persiapan tertinggi per pesanan",
+  },
+  {
     key: "failure_buffer_percent",
     description: "Cadangan kegagalan cetak",
+  },
+  {
+    key: "failure_buffer_ceiling_percent",
+    description: "Cadangan kegagalan cetak tertinggi",
+  },
+  {
+    key: "minimum_order_idr",
+    description: "Harga minimum per pesanan",
   },
   {
     key: "price_rounding_idr",
@@ -92,70 +137,17 @@ const SETTING_META: {
   },
 ];
 
-function parseNumberSetting(
-  map: Map<string, string>,
-  key: string,
-  fallback: number
-): number {
-  const raw = map.get(key);
-  if (!raw) {
-    return fallback;
-  }
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
+/** Kunci yang belum ada di database memakai angka bawaan. */
 export async function loadPricingSettings(): Promise<PricingSettings> {
   const rows = await db.appSetting.findMany();
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-
-  return {
-    electricity_tariff_idr_per_kwh: parseNumberSetting(
-      map,
-      "electricity_tariff_idr_per_kwh",
-      DEFAULT_PRICING_SETTINGS.electricity_tariff_idr_per_kwh
-    ),
-    machine_depreciation_idr_per_hour: parseNumberSetting(
-      map,
-      "machine_depreciation_idr_per_hour",
-      DEFAULT_PRICING_SETTINGS.machine_depreciation_idr_per_hour
-    ),
-    failure_buffer_percent: parseNumberSetting(
-      map,
-      "failure_buffer_percent",
-      DEFAULT_PRICING_SETTINGS.failure_buffer_percent
-    ),
-    price_rounding_idr: parseNumberSetting(
-      map,
-      "price_rounding_idr",
-      DEFAULT_PRICING_SETTINGS.price_rounding_idr
-    ),
-    default_margin_percent: parseNumberSetting(
-      map,
-      "default_margin_percent",
-      DEFAULT_PRICING_SETTINGS.default_margin_percent
-    ),
-    price_reserve_percent: parseNumberSetting(
-      map,
-      "price_reserve_percent",
-      DEFAULT_PRICING_SETTINGS.price_reserve_percent
-    ),
-    post_processing_basic_sanding_idr: parseNumberSetting(
-      map,
-      "post_processing_basic_sanding_idr",
-      DEFAULT_PRICING_SETTINGS.post_processing_basic_sanding_idr
-    ),
-    post_processing_painting_idr: parseNumberSetting(
-      map,
-      "post_processing_painting_idr",
-      DEFAULT_PRICING_SETTINGS.post_processing_painting_idr
-    ),
-    post_processing_assembly_idr: parseNumberSetting(
-      map,
-      "post_processing_assembly_idr",
-      DEFAULT_PRICING_SETTINGS.post_processing_assembly_idr
-    ),
-  };
+  const settings = { ...DEFAULT_PRICING_SETTINGS };
+  for (const { key, value } of rows) {
+    const parsed = value.trim() === "" ? Number.NaN : Number(value);
+    if (key in settings && Number.isFinite(parsed)) {
+      settings[key as keyof PricingSettings] = parsed;
+    }
+  }
+  return settings;
 }
 
 export async function savePricingSettings(

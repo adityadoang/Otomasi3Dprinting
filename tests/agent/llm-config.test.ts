@@ -113,6 +113,30 @@ describe("Custom LLM configuration & provider resolution", () => {
     ).toBe(false);
   });
 
+  it("menolak alamat LLM di luar penyedia yang dikenal", () => {
+    for (const baseUrl of [
+      "http://localhost:11434/v1",
+      "https://127.0.0.1/v1",
+      "http://169.254.169.254/latest/meta-data",
+      "http://api.openai.com/v1",
+      "https://api.openai.com.evil.test/v1",
+      "https://api.openai.com@evil.test/v1",
+      "https://user:pass@api.openai.com/v1",
+      "https://api.openai.com:8443/v1",
+    ]) {
+      for (const provider of ["custom", "openai", "google"]) {
+        expect(
+          llmOverrideSchema.safeParse({
+            provider,
+            apiKey: "sk-test",
+            baseUrl,
+            model: "m",
+          }).success
+        ).toBe(false);
+      }
+    }
+  });
+
   it("truncates previewModelName to 50 chars to fit VarChar(50)", () => {
     const longModel = "a".repeat(80);
     const preview = previewModelName({

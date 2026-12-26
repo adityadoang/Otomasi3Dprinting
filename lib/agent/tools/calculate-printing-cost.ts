@@ -6,7 +6,7 @@ import { loadPricingSettings } from "@/lib/pricing/settings";
 
 export const calculatePrintingCost = tool({
   description:
-    "Menghitung HPP (harga pokok produksi) dalam Rupiah bulat dan harga jual yang disarankan berdasarkan gramasi, durasi cetak, post-processing, dan margin studio.",
+    "Menghitung HPP (harga pokok produksi) dalam Rupiah bulat dan harga jual normal dari gramasi, durasi cetak, biaya persiapan, post-processing, dan margin studio. Harga maksimal memakai tarif tertinggi dan dihitung server saat create_pending_quotation.",
   inputSchema: z.object({
     filament_grams_total: z.number().positive(),
     material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"]),

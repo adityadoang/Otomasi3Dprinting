@@ -5,6 +5,8 @@ import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { downPaymentOf, paidTotal } from "@/lib/payments/balance";
 import { checkFulfillable } from "@/lib/payments/fulfillment";
+import { ratesFor } from "@/lib/pricing/cost-calculator";
+import { loadPricingSettings } from "@/lib/pricing/settings";
 import { explainQuote } from "@/lib/quotations/compute-quote";
 import { buyerProgressDuration, printProgress } from "@/lib/utils/progress";
 import { addMinutes } from "@/lib/utils/time";
@@ -218,7 +220,7 @@ export async function getOrderDetail(orderId: string) {
   }
 
   const latest = order.quotations[0];
-  const [activePrinters, filaments, breakdown] = await Promise.all([
+  const [activePrinters, filaments, breakdown, settings] = await Promise.all([
     db.printer.findMany({
       where: {
         status: "ACTIVE",
@@ -235,6 +237,7 @@ export async function getOrderDetail(orderId: string) {
     }),
     listFilaments(),
     latest ? explainQuote(latest, order.post_processing) : null,
+    loadPricingSettings(),
   ]);
   const filament = filaments.find((f) => colorKey(f) === colorKey(order));
 
@@ -332,6 +335,10 @@ export async function getOrderDetail(orderId: string) {
     })),
     active_printers: activePrinters,
     price_breakdown: breakdown,
+    setup_fee: {
+      normal: settings.setup_fee_idr,
+      ceiling: ratesFor(settings, "ceiling").setup_fee,
+    },
     filament: filament
       ? {
           brand: filament.brand,

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { llmOverrideSchema, type LlmOverride } from "@/lib/agent/llm-override";
 import { requireUser } from "@/lib/auth/current-user";
 import { ERROR_CODES, toErrorResponse } from "@/lib/errors";
+import { claimModelFile } from "@/lib/files/access";
 import type { TargetDimensionsInput } from "@/lib/geometry/postprocess-types";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
@@ -214,6 +215,7 @@ export async function POST(request: NextRequest) {
         targetDimensions,
         enableVoxelFallback,
       });
+      await claimModelFile(saved.file_id, user.id);
 
       return NextResponse.json(
         {
@@ -250,6 +252,7 @@ export async function POST(request: NextRequest) {
           targetDimensions,
           enableVoxelFallback,
         });
+        await claimModelFile(neuralResult.file_id, user.id);
         return NextResponse.json(neuralResult, { status: 201 });
       } catch (neuralErr: unknown) {
         if (engineMode === "neural") {
@@ -289,6 +292,7 @@ export async function POST(request: NextRequest) {
           enableVoxelFallback,
           engineLabelPrefix: `${concept.providerLabel} → `,
         });
+        await claimModelFile(neuralResult.file_id, user.id);
         return NextResponse.json(neuralResult, { status: 201 });
       } catch (neuralErr: unknown) {
         if (engineMode === "neural") {
@@ -311,6 +315,7 @@ export async function POST(request: NextRequest) {
       targetDimensions,
       enableVoxelFallback,
     });
+    await claimModelFile(generated.file_id, user.id);
 
     return NextResponse.json(
       {

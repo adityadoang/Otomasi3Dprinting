@@ -10,6 +10,8 @@ export const priceComponentsSchema = z.object({
   filament: componentAmount,
   electricity: componentAmount,
   machine_depreciation: componentAmount,
+  // Penawaran lama belum punya biaya persiapan.
+  setup: componentAmount.default(0),
   labor_post_processing: componentAmount,
   failure_buffer: componentAmount,
   margin: componentAmount,
@@ -27,6 +29,7 @@ export function summarizePriceComponents(components: PriceComponents) {
     components.filament +
     components.electricity +
     components.machine_depreciation +
+    components.setup +
     components.labor_post_processing +
     components.failure_buffer;
   const total = hpp_idr + components.margin;

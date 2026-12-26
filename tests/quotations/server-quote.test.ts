@@ -46,9 +46,9 @@ describe.skipIf(!hasDatabase)("Angka penawaran dari server", () => {
     });
     // PLA Merah Rp165/g dan PLA Putih Rp185/g, bukan rata-rata PLA.
     expect(quotes.map((q) => q.rounded_price_idr)).toEqual([
-      48000, 66500, 63000,
+      55500, 74000, 70500,
     ]);
-    expect(quotes.map((q) => q.max_price_idr)).toEqual([54500, 76500, 72500]);
+    expect(quotes.map((q) => q.max_price_idr)).toEqual([79000, 110500, 103000]);
     expect(quotes.map((q) => Number(q.filament_grams_total))).toEqual([
       76.6, 98.4, 127.46,
     ]);
@@ -90,8 +90,8 @@ describe.skipIf(!hasDatabase)("Angka penawaran dari server", () => {
   it("menghitung harga dari database dan idempoten per run", async () => {
     const { run } = await newRun("ORD-2026-0003");
     const first = await callTool(run, { hpp_idr: 1, rounded_price_idr: 1 });
-    expect(first.rounded_price_idr).toBe(117500);
-    expect(first.max_price_idr).toBe(132000);
+    expect(first.rounded_price_idr).toBe(125000);
+    expect(first.max_price_idr).toBe(170500);
     const second = await callTool(run, { infill_percent: 100 });
     expect(second.quotation_id).toBe(first.quotation_id);
   });

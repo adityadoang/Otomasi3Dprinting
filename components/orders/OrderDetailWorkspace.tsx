@@ -85,6 +85,7 @@ export type OrderDetailData = {
   active_printers: PrinterOption[];
   can_restart_agent: boolean;
   price_breakdown: QuoteExplanation | null;
+  setup_fee: { normal: number; ceiling: number };
   filament: {
     brand: string;
     color_hex: string;
@@ -346,6 +347,7 @@ export function OrderDetailWorkspace({
                 latestQuotation.schedule?.seller_estimated_minutes ?? null
               }
               money={order}
+              setupFee={order.setup_fee}
               onActionComplete={() => {
                 void refreshOrder();
               }}

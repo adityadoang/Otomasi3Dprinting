@@ -68,7 +68,7 @@ const OTHER_MATERIALS = [
 ];
 
 // Contoh dari pesanan ORD-2026-0005 di data demo.
-const EXAMPLE = { max: 72_500, final: 63_000, percent: 62 };
+const EXAMPLE = { max: 103_000, final: 70_500, percent: 62 };
 
 // Siluet pot_spiral.stl dari computeSilhouette, dari bawah ke atas.
 const POT = {

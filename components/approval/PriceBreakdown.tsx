@@ -24,7 +24,8 @@ import type { QuotationItem } from "./ApprovalGate";
 const EDITABLE_COMPONENTS: { key: keyof PriceComponents; label: string }[] = [
   { key: "filament", label: "Filamen" },
   { key: "electricity", label: "Listrik" },
-  { key: "machine_depreciation", label: "Penyusutan mesin" },
+  { key: "machine_depreciation", label: "Biaya mesin" },
+  { key: "setup", label: "Persiapan operator" },
   { key: "labor_post_processing", label: "Finishing" },
   { key: "failure_buffer", label: "Cadangan gagal cetak" },
   { key: "margin", label: "Margin" },
@@ -37,7 +38,7 @@ const COST_ROWS: [keyof QuoteExplanation["estimate"], string][] = [
       label,
     ]
   ),
-  ["rounding", "Pembulatan"],
+  ["rounding", "Pembulatan atau harga minimum"],
 ];
 
 function initialComponents(
@@ -48,9 +49,11 @@ function initialComponents(
     filament: String(c?.filament ?? 0),
     electricity: String(c?.electricity ?? 0),
     machine_depreciation: String(c?.machine_depreciation ?? 0),
+    setup: String(c?.setup ?? 0),
     labor_post_processing: String(c?.labor_post_processing ?? 0),
     failure_buffer: String(c?.failure_buffer ?? 0),
-    margin: String(c?.margin ?? 0),
+    // Pembulatan ikut margin supaya totalnya sama sebelum ada yang diubah.
+    margin: String((c?.margin ?? 0) + (c?.rounding ?? 0)),
   };
 }
 
@@ -71,7 +74,9 @@ export function PriceBreakdown({
   const [error, setError] = useState<string | null>(null);
 
   const canEdit = quotation.status === "PENDING_APPROVAL";
-  const discount = quotation.price_ceiling_idr - quotation.max_price_idr;
+  const discount =
+    (breakdown?.ceiling.total ?? quotation.price_ceiling_idr) -
+    quotation.max_price_idr;
   const rows: [string, string, string][] = [
     [
       "Berat filamen",
@@ -85,7 +90,10 @@ export function PriceBreakdown({
     ],
     ...(breakdown
       ? COST_ROWS.filter(
-          ([key]) => key !== "rounding" || breakdown.ceiling.rounding > 0
+          ([key]) =>
+            key !== "rounding" ||
+            breakdown.ceiling.rounding > 0 ||
+            breakdown.estimate.rounding > 0
         ).map(([key, label]): [string, string, string] => [
           key === "margin" ? `${label} ${quotation.margin_percent}%` : label,
           formatIdr(breakdown.estimate[key]),
@@ -107,6 +115,7 @@ export function PriceBreakdown({
       0,
       Math.round(Number(values.machine_depreciation) || 0)
     ),
+    setup: Math.max(0, Math.round(Number(values.setup) || 0)),
     labor_post_processing: Math.max(
       0,
       Math.round(Number(values.labor_post_processing) || 0)
@@ -135,7 +144,13 @@ export function PriceBreakdown({
 
     const summary = summarizePriceComponents(parsed);
     if (summary.total < 1000) {
-      setError("Total gabungan 6 komponen harga minimal Rp1.000.");
+      setError("Total komponen harga minimal Rp1.000.");
+      return;
+    }
+    if (summary.total > quotation.price_ceiling_idr) {
+      setError(
+        `Total komponen paling tinggi ${formatIdr(quotation.price_ceiling_idr)}, sesuai hitungan agen.`
+      );
       return;
     }
 
@@ -183,11 +198,11 @@ export function PriceBreakdown({
             {formatIdr(quotation.max_price_idr)}
           </p>
         </div>
-        <div className="flex flex-col items-start gap-3 sm:items-end">
-          <p className="max-w-sm text-sm text-neutral-600 sm:text-right">
-            Harga akhir dihitung dari berat dan waktu cetak sebenarnya dan tidak
-            bisa melewati batas ini. Kalau biayanya lebih, selisihnya kamu
-            tanggung.
+        <div className="flex flex-col items-start gap-3">
+          <p className="max-w-sm text-sm text-neutral-600">
+            Dihitung dari harga tertinggi dan terkunci, jadi hanya bisa
+            diturunkan. Harga akhir memakai harga normal dan pemakaian
+            sebenarnya.
           </p>
           {canEdit && !editing && (
             <Button
@@ -198,7 +213,7 @@ export function PriceBreakdown({
               className="gap-1.5 rounded-full"
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden />
-              Ubah 6 komponen harga
+              Turunkan komponen harga
             </Button>
           )}
         </div>
@@ -211,13 +226,13 @@ export function PriceBreakdown({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold">
-              Ubah 6 komponen harga pesanan ini (Rp)
+              Turunkan komponen harga pesanan ini (Rp)
             </p>
             <p className="text-xs text-neutral-600">
-              Total otomatis mengikuti jumlah keenam komponen
+              Totalnya paling tinggi {formatIdr(quotation.price_ceiling_idr)}
             </p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {EDITABLE_COMPONENTS.map(({ key, label }) => (
               <div key={key} className="space-y-1.5">
                 <Label htmlFor={`comp-${key}`}>{label} (Rp)</Label>
@@ -240,7 +255,7 @@ export function PriceBreakdown({
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-3 text-sm">
             <div>
-              <span className="text-neutral-600">Subtotal HPP (5 komponen): </span>
+              <span className="text-neutral-600">Subtotal HPP: </span>
               <strong className="tabular-nums">
                 {formatIdr(draftSummary.hpp_idr)}
               </strong>
@@ -278,8 +293,8 @@ export function PriceBreakdown({
             <thead>
               <tr className="border-b text-xs text-ink-soft [&>th]:py-2 [&>th]:text-right [&>th]:font-normal">
                 <th className="text-left!">Rincian</th>
-                <th>Hitungan agen</th>
-                <th>Batas atas</th>
+                <th>Harga normal</th>
+                <th>Harga tertinggi</th>
               </tr>
             </thead>
             <tbody>

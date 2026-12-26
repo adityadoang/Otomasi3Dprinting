@@ -39,6 +39,11 @@ const actionSchema = z.discriminatedUnion("action", [
       .int()
       .positive("Isi lama cetak dalam menit.")
       .max(100_000),
+    setup_fee_idr: z
+      .number()
+      .int("Biaya persiapan harus bilangan bulat.")
+      .min(0, "Biaya persiapan minimal Rp0.")
+      .optional(),
   }),
   z.object({ action: z.literal("hand_over") }),
   z.object({ action: z.literal("refund_sent") }),

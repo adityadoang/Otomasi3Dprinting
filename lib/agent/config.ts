@@ -2,6 +2,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
+import { AppError, ERROR_CODES } from "@/lib/errors";
 import type { LlmOverride, LlmProvider } from "./llm-override";
 
 export const AGENT_CONFIG = {
@@ -115,8 +116,10 @@ export function resolveModel(override?: LlmOverride): ResolvedModelConfig {
     };
   }
 
-  throw new Error(
-    "API key model AI belum dikonfigurasi. Isi di .env.local atau klik menu 'API Key LLM' di bilah atas."
+  throw new AppError(
+    ERROR_CODES.AGENT_FAILED,
+    "API key model AI belum dikonfigurasi. Isi di .env.local atau klik menu 'API Key LLM' di bilah atas.",
+    503
   );
 }
 

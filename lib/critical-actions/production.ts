@@ -122,7 +122,11 @@ export async function setPrintDuration(
 
 export async function finishPrinting(
   orderId: string,
-  actual: { filament_grams: number; print_minutes: number }
+  actual: {
+    filament_grams: number;
+    print_minutes: number;
+    setup_fee_idr?: number;
+  }
 ) {
   return serializable(async (tx) => {
     const { order, quotation } = await loadOrder(tx, orderId);

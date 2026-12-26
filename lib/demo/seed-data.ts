@@ -110,14 +110,44 @@ export async function resetDemoData(
         description: "Tarif listrik per kWh (rumah tangga)",
       },
       {
+        key: "electricity_ceiling_idr_per_hour",
+        value: "500",
+        description: "Listrik tertinggi per jam, termasuk pemanasan",
+      },
+      {
         key: "machine_depreciation_idr_per_hour",
         value: "3000",
         description: "Depresiasi mesin per jam",
       },
       {
+        key: "machine_ceiling_idr_per_hour",
+        value: "4000",
+        description: "Biaya mesin tertinggi per jam",
+      },
+      {
+        key: "setup_fee_idr",
+        value: "5000",
+        description: "Biaya persiapan operator per pesanan",
+      },
+      {
+        key: "setup_fee_ceiling_idr",
+        value: "7500",
+        description: "Biaya persiapan tertinggi per pesanan",
+      },
+      {
         key: "failure_buffer_percent",
         value: "5",
         description: "Cadangan kegagalan cetak",
+      },
+      {
+        key: "failure_buffer_ceiling_percent",
+        value: "10",
+        description: "Cadangan kegagalan cetak tertinggi",
+      },
+      {
+        key: "minimum_order_idr",
+        value: "15000",
+        description: "Harga minimum per pesanan",
       },
       {
         key: "price_rounding_idr",

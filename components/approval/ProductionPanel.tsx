@@ -32,6 +32,7 @@ export function ProductionPanel({
   scheduled,
   sellerEstimatedMinutes,
   money,
+  setupFee,
   onActionComplete,
 }: {
   orderId: string;
@@ -40,6 +41,7 @@ export function ProductionPanel({
   scheduled: boolean;
   sellerEstimatedMinutes: number | null;
   money: SellerPayments;
+  setupFee: { normal: number; ceiling: number };
   onActionComplete: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -105,6 +107,7 @@ export function ProductionPanel({
         action: "finish",
         filament_grams: Number(form.get("grams")),
         print_minutes: Number(form.get("minutes")),
+        setup_fee_idr: Number(form.get("setup")),
       },
       "Cetakan selesai. Harga akhir sudah dihitung."
     );
@@ -258,6 +261,22 @@ export function ProductionPanel({
                     }
                   />
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="setup">Biaya persiapan (Rp)</Label>
+                <Input
+                  id="setup"
+                  name="setup"
+                  type="number"
+                  min={0}
+                  max={setupFee.ceiling}
+                  step={1}
+                  required
+                  defaultValue={setupFee.normal}
+                />
+                <p className="text-xs text-ink-soft">
+                  Paling tinggi {formatIdr(setupFee.ceiling)}
+                </p>
               </div>
               <Button type="submit" disabled={busy}>
                 {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
