@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 const POINTS = [
   {
     title: "Angka dari database",
-    text: "Enam tool membaca geometri file, stok, jadwal, dan tarif dari database. Hitungannya dikerjakan server, bukan ditebak model AI.",
+    text: "Delapan tool membaca geometri file, stok, jadwal, dan tarif dari database. Hitungannya dikerjakan server, bukan ditebak model AI.",
   },
   {
     title: "Keputusan tetap di tanganmu",

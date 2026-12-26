@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { AgentText } from "@/components/agent-trace/AgentText";
 import { StatusBadge } from "@/components/agent-trace/StatusBadge";
 import {
   FormError,
@@ -23,8 +24,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { postJson } from "@/lib/client/post-json";
 import { cn } from "@/lib/utils";
 import { downPaymentOf } from "@/lib/payments/balance";
+import type {
+  SlotConflict,
+  SlotSuggestion,
+} from "@/lib/scheduling/slot-conflict";
 import { formatIdr } from "@/lib/utils/money";
 import { QuotationEditor, type PrinterOption } from "./QuotationEditor";
+import { SlotConflictNotice } from "./SlotConflictNotice";
 
 export type QuotationItem = {
   id: string;
@@ -66,13 +72,13 @@ const DECISIONS = {
     done: "Disetujui. Tagihan sudah terkirim ke pembeli.",
   },
   reject: {
-    title: "Tolak penawaran",
+    title: "Minta hitung ulang",
     description:
-      "Pesanan kembali ke status Perlu diubah dan agen bisa dijalankan lagi. Tidak ada mesin atau stok yang terpakai.",
-    label: "Alasan penolakan",
+      "Pesanan kembali ke status Perlu diubah. Saat dijalankan lagi, agen membaca catatanmu. Pembeli tidak melihatnya.",
+    label: "Yang perlu diperbaiki",
     field: "reason",
-    submit: "Tolak penawaran",
-    done: "Penawaran ditolak.",
+    submit: "Minta hitung ulang",
+    done: "Catatan disimpan. Jalankan agen untuk menghitung ulang.",
   },
 } as const;
 
@@ -81,10 +87,12 @@ type Decision = keyof typeof DECISIONS;
 export function ApprovalGate({
   quotation,
   activePrinters,
+  slotConflict,
   onActionComplete,
 }: {
   quotation: QuotationItem;
   activePrinters: PrinterOption[];
+  slotConflict: SlotConflict | null;
   onActionComplete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -98,6 +106,34 @@ export function ApprovalGate({
   function choose(next: Decision | null) {
     setError(null);
     setDecision(next);
+  }
+
+  async function moveTo(slot: SlotSuggestion) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/quotations/${quotation.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          printer_id: slot.printer_id,
+          proposed_start: slot.start,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        throw new Error(data.error?.message ?? "Gagal memindahkan jadwal.");
+      }
+      toast.success("Jadwal dipindahkan.");
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal memindahkan jadwal."
+      );
+    } finally {
+      setBusy(false);
+      onActionComplete();
+    }
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -127,11 +163,13 @@ export function ApprovalGate({
       <PanelTitle aside={<StatusBadge status={quotation.status} />}>
         Keputusanmu
       </PanelTitle>
-      <p className="text-sm text-neutral-600">{quotation.reasoning_summary}</p>
+      <div className="space-y-1 text-sm text-neutral-600">
+        <AgentText text={quotation.reasoning_summary} />
+      </div>
 
       {quotation.reject_reason && (
         <p className="mt-4 rounded-xl bg-red-100 p-3 text-sm text-red-700">
-          Ditolak karena: {quotation.reject_reason}
+          Dikembalikan karena: {quotation.reject_reason}
         </p>
       )}
 
@@ -164,9 +202,17 @@ export function ApprovalGate({
             />
           ) : (
             <div className="space-y-2">
+              {slotConflict && (
+                <SlotConflictNotice
+                  conflict={slotConflict}
+                  busy={busy}
+                  onPick={(slot) => void moveTo(slot)}
+                />
+              )}
               <button
                 type="button"
                 onClick={() => choose("approve")}
+                disabled={busy || slotConflict !== null}
                 className={cn(pillPrimary, "w-full")}
               >
                 Setujui dan kirim tagihan
@@ -182,9 +228,9 @@ export function ApprovalGate({
                 <button
                   type="button"
                   onClick={() => choose("reject")}
-                  className="min-h-11 rounded-full px-6 text-sm font-medium text-red-700 transition-colors hover:bg-red-50"
+                  className={cn(pillOutline, "flex-1")}
                 >
-                  Tolak
+                  Hitung ulang
                 </button>
               </div>
             </div>
@@ -226,10 +272,7 @@ export function ApprovalGate({
                 <button
                   type="submit"
                   disabled={busy}
-                  className={cn(
-                    pillPrimary,
-                    decision === "reject" && "bg-red-700 hover:bg-red-800"
-                  )}
+                  className={pillPrimary}
                 >
                   {busy && (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden />

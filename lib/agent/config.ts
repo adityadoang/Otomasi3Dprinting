@@ -6,7 +6,7 @@ import { AppError, ERROR_CODES } from "@/lib/errors";
 import type { LlmOverride, LlmProvider } from "./llm-override";
 
 export const AGENT_CONFIG = {
-  maxSteps: 10,
+  maxSteps: 12,
   temperature: 0.2,
   requestTimeoutMs: 120_000,
   scultaTimeoutMs: 150_000,

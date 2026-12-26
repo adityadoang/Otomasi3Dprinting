@@ -5,6 +5,17 @@ export const MATERIAL_LABEL: Record<string, string> = {
   RESIN_STD: "Resin",
 };
 
+export const TOOL_TITLE: Record<string, string> = {
+  generate_3d_model_with_sculta: "Membuat model 3D",
+  parse_3d_model_metadata: "Membaca file model",
+  recommend_filament_material: "Menilai kecocokan bahan",
+  calculate_print_estimate: "Menghitung berat dan waktu",
+  check_filament_inventory: "Memeriksa stok filamen",
+  find_available_printer_slot: "Mencari jadwal mesin",
+  calculate_printing_cost: "Menghitung biaya",
+  create_pending_quotation: "Menyusun penawaran",
+};
+
 export const FINISHING_LABEL: Record<string, string> = {
   NONE: "Tanpa finishing",
   BASIC_SANDING: "Amplas",

@@ -4,7 +4,7 @@ import { recommendFilament } from "@/lib/estimation/filament-advisor";
 
 export const recommendFilamentMaterial = tool({
   description:
-    "Merekomendasikan jenis filamen (PLA, PETG, ABS, atau RESIN_STD) berdasarkan fungsi penggunaan objek, lingkungan (indoor/outdoor/panas), beban mekanis, dan prioritas detail.",
+    "Merekomendasikan jenis filamen (PLA, PETG, ABS, atau RESIN_STD) berdasarkan fungsi penggunaan objek, lingkungan (indoor/outdoor/panas), beban mekanis, dan prioritas detail. Hasilnya saran untuk penjual, tidak mengubah bahan pesanan.",
   inputSchema: z.object({
     use_case: z
       .string()

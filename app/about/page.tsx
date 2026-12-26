@@ -5,8 +5,8 @@ export const metadata: Metadata = { title: "Tentang" };
 
 const POINTS = [
   {
-    title: "Satu agen, tujuh tool",
-    text: "Agen dibangun dengan Vercel AI SDK. Model bahasanya memilih tool yang dipakai dan urutannya, paling banyak sepuluh langkah untuk satu pesanan.",
+    title: "Satu agen, delapan tool",
+    text: "Agen dibangun dengan Vercel AI SDK. Model bahasanya memilih tool yang dipakai dan urutannya, paling banyak dua belas langkah untuk satu pesanan.",
   },
   {
     title: "Angka dihitung kode, bukan model AI",

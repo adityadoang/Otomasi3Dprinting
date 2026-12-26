@@ -6,6 +6,7 @@ import {
   type ToolExecutionOptions,
 } from "ai";
 import { db } from "@/lib/db";
+import { toWibIso } from "@/lib/utils/time";
 import { AGENT_CONFIG, resolveModel, resolveTemperature } from "./config";
 import type { LlmOverride } from "./llm-override";
 import { appendLog } from "./logger";
@@ -88,6 +89,12 @@ export async function runAgent(params: {
     include: {
       customer: true,
       model_file: true,
+      quotations: {
+        where: { status: "REJECTED" },
+        orderBy: { created_at: "desc" },
+        take: 1,
+        select: { reject_reason: true },
+      },
     },
   });
 
@@ -118,12 +125,13 @@ export async function runAgent(params: {
     order_code: order.order_code,
     customer_name: order.customer.name,
     material_code: order.material_code,
-    color_name: order.color_name,
+    requested_color: order.color_request ?? order.color_name,
     quantity: order.quantity,
     post_processing: order.post_processing,
-    deadline_iso: order.deadline.toISOString(),
-    current_time_iso: new Date().toISOString(),
+    deadline_iso: toWibIso(order.deadline),
+    current_time_iso: toWibIso(new Date()),
     notes: order.notes,
+    previous_rejection: order.quotations[0]?.reject_reason ?? null,
     model_file: order.model_file
       ? {
           file_id: order.model_file.id,
@@ -195,6 +203,10 @@ export async function runAgent(params: {
       "parse_3d_model_metadata",
       agentTools.parse_3d_model_metadata
     ),
+    recommend_filament_material: wrapTool(
+      "recommend_filament_material",
+      agentTools.recommend_filament_material
+    ),
     calculate_print_estimate: wrapTool(
       "calculate_print_estimate",
       agentTools.calculate_print_estimate
@@ -250,8 +262,8 @@ export async function runAgent(params: {
       )
     );
 
-    await db.agentRun.update({
-      where: { id: params.runId },
+    await db.agentRun.updateMany({
+      where: { id: params.runId, status: "RUNNING" },
       data: {
         status: "AWAITING_APPROVAL",
         model_name: modelConfig.modelName.slice(0, 50),
@@ -281,7 +293,7 @@ export async function runAgent(params: {
             params.runId,
             idx,
             "THOUGHT",
-            "Permintaan LLM mengalami timeout, mencoba ulang satu kali..."
+            "Model AI terlalu lama menjawab. Dicoba sekali lagi."
           )
         );
         result = await invokeLlm();
@@ -305,16 +317,16 @@ export async function runAgent(params: {
 
     const failureReason =
       totalToolCalls >= AGENT_CONFIG.maxSteps
-        ? "MAX_STEPS_EXCEEDED"
-        : "Agen selesai tanpa menghasilkan draf quotation.";
+        ? "Agen berhenti karena langkahnya sudah terlalu banyak."
+        : "Agen selesai tanpa menyusun penawaran.";
 
     await enqueueLog((idx) =>
       appendLog(params.runId, idx, "ERROR", failureReason)
     );
 
     await db.$transaction([
-      db.agentRun.update({
-        where: { id: params.runId },
+      db.agentRun.updateMany({
+        where: { id: params.runId, status: "RUNNING" },
         data: {
           status: "FAILED",
           failure_reason: failureReason.slice(0, 255),
@@ -353,8 +365,8 @@ export async function runAgent(params: {
     ).catch(() => undefined);
 
     await db.$transaction([
-      db.agentRun.update({
-        where: { id: params.runId },
+      db.agentRun.updateMany({
+        where: { id: params.runId, status: "RUNNING" },
         data: {
           status: "FAILED",
           failure_reason: message.slice(0, 255),

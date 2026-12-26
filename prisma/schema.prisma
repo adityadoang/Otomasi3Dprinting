@@ -200,12 +200,16 @@ model Order {
   model_file_id   String?        @db.Uuid
   material_code   MaterialCode
   color_name      String         @db.VarChar(50)
+  /// Warna yang semula diminta, bila agen memilih warna terdekat dari stok.
+  color_request   String?        @db.VarChar(50)
   quantity        Int
   post_processing PostProcessing @default(NONE)
   deadline        DateTime
   notes           String?        @db.Text
   status          OrderStatus    @default(DRAFT)
   completed_at    DateTime?
+  /// Diisi saat penjual menolak pesanan. Terlihat oleh pembeli.
+  reject_reason   String?        @db.VarChar(500)
   created_at      DateTime       @default(now())
   updated_at      DateTime       @updatedAt
 

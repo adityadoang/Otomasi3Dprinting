@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { appendNextCheckpointLog } from "@/lib/agent/logger";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { fitsPrinter, modelBox } from "@/lib/printers/fit";
 import { assertSlotFree } from "./lock-printer-slot";
 import { markQuotationSentReady } from "./mark-quotation-sent-ready";
 import { assertStockAvailable } from "./reserve-filament-stock";
@@ -14,7 +15,11 @@ export async function approveQuotationTx(
     async (tx) => {
       const quotation = await tx.quotation.findUnique({
         where: { id: quotationId },
-        include: { agent_run: true },
+        include: {
+          agent_run: true,
+          printer: true,
+          order: { include: { model_file: true } },
+        },
       });
 
       if (!quotation) {
@@ -51,6 +56,17 @@ export async function approveQuotationTx(
         throw new AppError(
           ERROR_CODES.VALIDATION_ERROR,
           "Mesin dan jadwal harus ditentukan sebelum tagihan dikirim.",
+          400
+        );
+      }
+      const box = modelBox(quotation.order.model_file?.geometry_metadata);
+      if (
+        quotation.printer &&
+        !fitsPrinter(box, quotation.printer.build_volume_mm)
+      ) {
+        throw new AppError(
+          ERROR_CODES.VALIDATION_ERROR,
+          `Model ini tidak muat di ${quotation.printer.name}. Pilih mesin lain atau tolak pesanannya.`,
           400
         );
       }

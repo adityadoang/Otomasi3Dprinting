@@ -2,8 +2,13 @@ import { Prisma } from "@prisma/client";
 import { appendNextCheckpointLog } from "@/lib/agent/logger";
 import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { fitsPrinter, modelBox } from "@/lib/printers/fit";
+import {
+  describeSlotConflict,
+  findSlotConflict,
+} from "@/lib/scheduling/slot-conflict";
 import { formatIdr } from "@/lib/utils/money";
-import { addMinutes } from "@/lib/utils/time";
+import { addMinutes, formatWibDateTime } from "@/lib/utils/time";
 import {
   parsePriceComponents,
   type PriceComponents,
@@ -25,7 +30,10 @@ export async function editPendingQuotation(
     async (tx) => {
       const existing = await tx.quotation.findUnique({
         where: { id: quotationId },
-        include: { printer: true },
+        include: {
+          printer: true,
+          order: { include: { model_file: true } },
+        },
       });
 
       if (!existing) {
@@ -113,22 +121,31 @@ export async function editPendingQuotation(
           );
         }
 
+        const box = modelBox(existing.order.model_file?.geometry_metadata);
+        if (!fitsPrinter(box, printer.build_volume_mm)) {
+          throw new AppError(
+            ERROR_CODES.VALIDATION_ERROR,
+            `Model ini tidak muat di ${printer.name} (${printer.build_volume_mm} mm).`,
+            400
+          );
+        }
+
         if (nextStart && nextEnd) {
-          const conflicting = await tx.machineSchedule.findFirst({
-            where: {
-              printer_id: nextPrinterId,
-              status: { not: "CANCELLED" },
-              starts_at: { lt: nextEnd },
-              ends_at: { gt: nextStart },
-            },
+          const conflict = await findSlotConflict(tx, {
+            printer_id: nextPrinterId,
+            start: nextStart,
+            duration_minutes: existing.max_print_minutes,
+            material_code: existing.material_code,
+            deadline: existing.order.deadline,
+            box,
           });
 
-          if (conflicting) {
+          if (conflict) {
             throw new AppError(
               ERROR_CODES.SLOT_CONFLICT,
-              `Mesin ${printer.name} sudah terjadwal pada rentang waktu tersebut.`,
+              describeSlotConflict(conflict),
               409,
-              { conflicting_schedule_id: conflicting.id }
+              { conflict }
             );
           }
         }
@@ -137,7 +154,7 @@ export async function editPendingQuotation(
       const changes: string[] = [];
       if (input.price_components) {
         changes.push(
-          `price_components diubah -> total ${formatIdr(limit)}`
+          `total komponen harga menjadi ${formatIdr(limit)}`
         );
       }
       if (
@@ -145,20 +162,25 @@ export async function editPendingQuotation(
         input.max_price_idr !== existing.max_price_idr
       ) {
         changes.push(
-          `max_price_idr: ${existing.max_price_idr} -> ${input.max_price_idr}`
+          `harga maksimal dari ${formatIdr(existing.max_price_idr)} menjadi ${formatIdr(input.max_price_idr)}`
         );
       }
       if (
         input.printer_id !== undefined &&
         input.printer_id !== existing.printer_id
       ) {
-        changes.push(
-          `printer_id: ${existing.printer_id ?? "null"} -> ${input.printer_id}`
-        );
+        const printer = await tx.printer.findUnique({
+          where: { id: input.printer_id },
+          select: { name: true },
+        });
+        changes.push(`mesin menjadi ${printer?.name ?? "tidak dikenal"}`);
       }
-      if (input.proposed_start !== undefined && nextStart) {
-        const oldIso = existing.proposed_start?.toISOString() ?? "null";
-        changes.push(`proposed_start: ${oldIso} -> ${nextStart.toISOString()}`);
+      if (
+        input.proposed_start !== undefined &&
+        nextStart &&
+        nextStart.getTime() !== existing.proposed_start?.getTime()
+      ) {
+        changes.push(`jam mulai menjadi ${formatWibDateTime(nextStart)}`);
       }
 
       const updated = await tx.quotation.update({

@@ -5,7 +5,7 @@ import { OrderSync } from "@/components/buyer/OrderSync";
 import { BalanceCard, FirstPaymentCard } from "@/components/buyer/PaymentCard";
 import { RefundCard } from "@/components/buyer/RefundCard";
 import { LayerStack } from "@/components/shared/LayerStack";
-import { Panel, Row } from "@/components/shared/ui";
+import { Panel, pillPrimary, Row } from "@/components/shared/ui";
 import type { BuyerOrderDetail } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import {
@@ -41,6 +41,16 @@ type Step = {
 };
 
 function timeline(order: BuyerOrderDetail): Step[] {
+  if (order.status === "CANCELLED") {
+    return [
+      { label: "Pesanan dikirim", time: order.created_at, done: true },
+      {
+        label: order.reject_reason ? "Ditolak penjual" : "Dibatalkan",
+        time: null,
+        done: true,
+      },
+    ];
+  }
   const bill = order.bill;
   const steps: Step[] = [
     { label: "Pesanan dikirim", time: order.created_at, done: true },
@@ -255,8 +265,12 @@ export function BuyerOrderView({
   simulatedPayment: boolean;
 }) {
   const box = order.model?.geometry?.bounding_box_mm;
+  // Warna pilihan agen baru ditampilkan setelah diperiksa penjual.
+  const color = order.bill
+    ? order.color_name
+    : (order.color_request ?? order.color_name);
   const facts = [
-    ["Bahan", `${MATERIAL_LABEL[order.material_code]} ${order.color_name}`],
+    ["Bahan", `${MATERIAL_LABEL[order.material_code]} ${color}`],
     ["Jumlah", `${order.quantity} buah`],
     ["Finishing", FINISHING_LABEL[order.post_processing]],
     box
@@ -354,6 +368,40 @@ export function BuyerOrderView({
         </div>
 
         <div className="min-w-0 max-lg:contents lg:space-y-4">
+          {order.status === "CANCELLED" && order.reject_reason && (
+            <Panel>
+              <h2 className="font-semibold">Pesanan ditolak penjual</h2>
+              <p className="mt-2 text-sm whitespace-pre-wrap text-neutral-700">
+                {order.reject_reason}
+              </p>
+              <Link href="/orders/new" className={cn(pillPrimary, "mt-4 w-full")}>
+                Buat pesanan baru
+              </Link>
+            </Panel>
+          )}
+          {order.bill && order.color_request && (
+            <Panel>
+              <h2 className="font-semibold">Warna terdekat dari stok</h2>
+              <div className="mt-3 flex items-center gap-3">
+                <span
+                  className="h-10 w-10 shrink-0 rounded-full border border-black/15"
+                  style={{ backgroundColor: order.color_hex ?? undefined }}
+                  aria-hidden
+                />
+                <p className="text-sm text-neutral-700">
+                  Kamu meminta {order.color_request}. Yang tersedia dan paling
+                  mendekati adalah{" "}
+                  <strong className="font-semibold">{order.color_name}</strong>.
+                </p>
+              </div>
+              {order.status === "AWAITING_PAYMENT" && (
+                <p className="mt-3 text-xs text-ink-soft">
+                  Kalau warnanya tidak cocok, jangan bayar dulu dan hubungi
+                  penjual.
+                </p>
+              )}
+            </Panel>
+          )}
           {order.status === "AWAITING_PAYMENT" && order.bill && (
             <FirstPaymentCard
               orderId={order.id}

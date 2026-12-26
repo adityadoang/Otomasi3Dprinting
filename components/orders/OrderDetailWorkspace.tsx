@@ -14,6 +14,7 @@ import {
   ApprovalGate,
   type QuotationItem,
 } from "@/components/approval/ApprovalGate";
+import { FeasibilityPanel } from "@/components/approval/FeasibilityPanel";
 import { PriceBreakdown } from "@/components/approval/PriceBreakdown";
 import {
   ProductionPanel,
@@ -31,7 +32,9 @@ import {
 import { getActiveLlmOverride } from "@/lib/client/llm-storage";
 import type { QuoteExplanation } from "@/lib/quotations/compute-quote";
 import { cn } from "@/lib/utils";
-import { formatGrams } from "@/lib/utils/labels";
+import type { Feasibility } from "@/lib/orders/feasibility";
+import type { SlotConflict } from "@/lib/scheduling/slot-conflict";
+import { formatGrams, MATERIAL_LABEL } from "@/lib/utils/labels";
 import { formatWibDateTime } from "@/lib/utils/time";
 import { ModelPanel } from "./ModelPanel";
 
@@ -84,6 +87,15 @@ export type OrderDetailData = {
   }[];
   active_printers: PrinterOption[];
   can_restart_agent: boolean;
+  feasibility: (Feasibility & { measured: boolean }) | null;
+  slot_conflict: SlotConflict | null;
+  material_advice: {
+    material_code: string;
+    reason: string;
+    available: boolean;
+  } | null;
+  color_request: string | null;
+  reject_reason: string | null;
   price_breakdown: QuoteExplanation | null;
   setup_fee: { normal: number; ceiling: number };
   filament: {
@@ -117,6 +129,33 @@ function SchedulePanel({ quotation }: { quotation: QuotationItem & {
           ? "Mesin sudah dipesan untuk pesanan ini."
           : "Mesin belum dipesan. Jadwal dihitung ulang setelah pembayaran masuk."}
       </p>
+    </Panel>
+  );
+}
+
+function MaterialAdvicePanel({
+  ordered,
+  advice,
+}: {
+  ordered: string;
+  advice: NonNullable<OrderDetailData["material_advice"]>;
+}) {
+  const matches = advice.material_code === ordered;
+  const label = MATERIAL_LABEL[advice.material_code];
+  return (
+    <Panel>
+      <PanelTitle aside={matches ? "Sudah cocok" : `Disarankan ${label}`}>
+        Saran bahan dari agen
+      </PanelTitle>
+      <p className="text-sm text-neutral-600">{advice.reason}</p>
+      {!matches && (
+        <p className="mt-3 text-sm">
+          Pembeli memilih {MATERIAL_LABEL[ordered]}.{" "}
+          {advice.available
+            ? `${label} tersedia. Hubungi pembeli bila bahannya perlu diganti.`
+            : `${label} sedang tidak tersedia di toko.`}
+        </p>
+      )}
     </Panel>
   );
 }
@@ -336,6 +375,29 @@ export function OrderDetailWorkspace({
         </div>
 
         <div className="min-w-0 max-xl:contents xl:space-y-4">
+          {order.reject_reason && (
+            <Panel>
+              <PanelTitle>Alasan penolakan</PanelTitle>
+              <p className="text-sm whitespace-pre-wrap text-neutral-700">
+                {order.reject_reason}
+              </p>
+            </Panel>
+          )}
+          {order.feasibility && (
+            <FeasibilityPanel
+              orderId={order.id}
+              feasibility={order.feasibility}
+              onRejected={() => {
+                void refreshOrder();
+              }}
+            />
+          )}
+          {order.material_advice && (
+            <MaterialAdvicePanel
+              ordered={order.material_code}
+              advice={order.material_advice}
+            />
+          )}
           {latestQuotation?.status === "SENT_READY" && (
             <ProductionPanel
               key={order.status}
@@ -379,10 +441,11 @@ export function OrderDetailWorkspace({
               Agen berhenti: {activeRun.failure_reason}
             </p>
           )}
-          {latestQuotation && (
+          {latestQuotation && order.status !== "CANCELLED" && (
             <ApprovalGate
               quotation={latestQuotation}
               activePrinters={order.active_printers}
+              slotConflict={order.slot_conflict}
               onActionComplete={() => {
                 void refreshOrder();
               }}

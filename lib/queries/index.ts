@@ -5,6 +5,10 @@ import { db } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { downPaymentOf, paidTotal } from "@/lib/payments/balance";
 import { checkFulfillable } from "@/lib/payments/fulfillment";
+import { assessOrder } from "@/lib/orders/feasibility";
+import { REJECTABLE_STATUSES } from "@/lib/orders/statuses";
+import { fitsPrinter, modelBox } from "@/lib/printers/fit";
+import { findSlotConflict } from "@/lib/scheduling/slot-conflict";
 import { ratesFor } from "@/lib/pricing/cost-calculator";
 import { loadPricingSettings } from "@/lib/pricing/settings";
 import { explainQuote } from "@/lib/quotations/compute-quote";
@@ -220,7 +224,17 @@ export async function getOrderDetail(orderId: string) {
   }
 
   const latest = order.quotations[0];
-  const [activePrinters, filaments, breakdown, settings] = await Promise.all([
+  const geometry = order.model_file?.geometry_metadata;
+  const box = modelBox(geometry);
+  const pending = latest?.status === "PENDING_APPROVAL" ? latest : null;
+  const [
+    activePrinters,
+    filaments,
+    breakdown,
+    settings,
+    feasibility,
+    slotConflict,
+  ] = await Promise.all([
     db.printer.findMany({
       where: {
         status: "ACTIVE",
@@ -238,6 +252,25 @@ export async function getOrderDetail(orderId: string) {
     listFilaments(),
     latest ? explainQuote(latest, order.post_processing) : null,
     loadPricingSettings(),
+    REJECTABLE_STATUSES.includes(order.status)
+      ? assessOrder(
+          { ...order, geometry_metadata: geometry },
+          pending && {
+            max_filament_grams: Number(pending.max_filament_grams),
+            max_print_minutes: pending.max_print_minutes,
+          }
+        )
+      : null,
+    pending?.printer_id && pending.proposed_start
+      ? findSlotConflict(db, {
+          printer_id: pending.printer_id,
+          start: pending.proposed_start,
+          duration_minutes: pending.max_print_minutes,
+          material_code: pending.material_code,
+          deadline: order.deadline,
+          box,
+        })
+      : null,
   ]);
   const filament = filaments.find((f) => colorKey(f) === colorKey(order));
 
@@ -333,7 +366,14 @@ export async function getOrderDetail(orderId: string) {
         created_at: l.created_at.toISOString(),
       })),
     })),
-    active_printers: activePrinters,
+    active_printers: activePrinters.filter((printer) =>
+      fitsPrinter(box, printer.build_volume_mm)
+    ),
+    feasibility: feasibility && { ...feasibility, measured: box !== null },
+    slot_conflict: slotConflict,
+    material_advice: materialAdvice(order.agent_runs[0]?.logs, filaments),
+    color_request: order.color_request,
+    reject_reason: order.reject_reason,
     price_breakdown: breakdown,
     setup_fee: {
       normal: settings.setup_fee_idr,
@@ -369,6 +409,34 @@ export async function getOrderDetail(orderId: string) {
   };
 }
 
+const adviceSchema = z.object({
+  recommended_material: z.string(),
+  summary_id: z.string(),
+});
+
+/** Saran bahan terakhir dari agen, beserta ketersediaannya di toko. */
+function materialAdvice(
+  logs: { tool_name: string | null; tool_output: unknown }[] | undefined,
+  filaments: Awaited<ReturnType<typeof listFilaments>>
+) {
+  const advice = logs
+    ?.filter((log) => log.tool_name === "recommend_filament_material")
+    .map((log) => adviceSchema.safeParse(log.tool_output).data)
+    .findLast(Boolean);
+  return advice
+    ? {
+        material_code: advice.recommended_material,
+        reason: advice.summary_id,
+        available: filaments.some(
+          (f) =>
+            f.material_code === advice.recommended_material &&
+            f.printable &&
+            f.available_grams >= 1
+        ),
+      }
+    : null;
+}
+
 /** Tampilan pembeli: tanpa HPP, margin, alasan agen, maupun data pelanggan lain. */
 export async function getBuyerOrderDetail(orderId: string, customerId: string) {
   const order = await db.order.findFirst({
@@ -402,6 +470,7 @@ export async function getBuyerOrderDetail(orderId: string, customerId: string) {
           ...bill,
           max_filament_grams: Number(bill.max_filament_grams),
           deadline: order.deadline,
+          box: modelBox(order.model_file?.geometry_metadata),
         })
       : null;
   const finishBy =
@@ -420,6 +489,8 @@ export async function getBuyerOrderDetail(orderId: string, customerId: string) {
     status: order.status,
     material_code: order.material_code,
     color_name: order.color_name,
+    color_request: order.color_request,
+    reject_reason: order.reject_reason,
     quantity: order.quantity,
     color_hex: hex.get(colorKey(order)) ?? null,
     shape: modelShape(order.model_file?.geometry_metadata),

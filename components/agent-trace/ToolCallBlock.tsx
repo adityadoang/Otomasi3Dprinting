@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { localizeTimes } from "@/lib/utils/agent-text";
 
 export function ToolCallBlock({
   label,
@@ -11,7 +12,7 @@ export function ToolCallBlock({
   data: unknown;
 }) {
   const [copied, setCopied] = useState(false);
-  const json = JSON.stringify(data, null, 2);
+  const json = localizeTimes(JSON.stringify(data, null, 2));
 
   async function handleCopy() {
     await navigator.clipboard.writeText(json);

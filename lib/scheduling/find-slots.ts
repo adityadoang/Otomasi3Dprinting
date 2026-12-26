@@ -1,4 +1,6 @@
 import type { MaterialCode, Prisma } from "@prisma/client";
+import type { BoundingBoxMm } from "@/lib/geometry/types";
+import { fitsPrinter } from "@/lib/printers/fit";
 import { addMinutes } from "@/lib/utils/time";
 
 export type FreeSlot = {
@@ -16,9 +18,17 @@ export async function findFreeSlots(
     duration_minutes: number;
     earliest_start: Date;
     deadline?: Date;
+    /** Ukuran model; mesin yang mejanya terlalu kecil dilewati. */
+    box?: BoundingBoxMm | null;
+    /** Bulatkan jam mulai ke atas, supaya bisa ditulis di formulir. */
+    round_to_minutes?: number;
   }
 ): Promise<{ slots: FreeSlot[]; compatiblePrinters: number }> {
-  const printers = await client.printer.findMany({
+  const roundMs = (input.round_to_minutes ?? 0) * 60_000;
+  const round = (date: Date) =>
+    roundMs ? new Date(Math.ceil(date.getTime() / roundMs) * roundMs) : date;
+
+  const candidates = await client.printer.findMany({
     where: {
       status: "ACTIVE",
       supported_materials: { has: input.material_code },
@@ -34,14 +44,18 @@ export async function findFreeSlots(
     },
   });
 
+  const printers = candidates.filter((printer) =>
+    fitsPrinter(input.box ?? null, printer.build_volume_mm)
+  );
+
   const slots = printers.flatMap((printer) => {
-    let start = input.earliest_start;
+    let start = round(input.earliest_start);
     for (const busy of printer.schedules) {
       if (addMinutes(start, input.duration_minutes) <= busy.starts_at) {
         break;
       }
       if (busy.ends_at > start) {
-        start = busy.ends_at;
+        start = round(busy.ends_at);
       }
     }
     const end = addMinutes(start, input.duration_minutes);

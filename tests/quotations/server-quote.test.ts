@@ -73,7 +73,7 @@ describe.skipIf(!hasDatabase)("Angka penawaran dari server", () => {
     const cases: [string, string, RegExp][] = [
       [ender.id, at(1), /tidak mendukung material/],
       [bambu.id, at(-1), /sudah lewat/],
-      [bambu.id, at(60), /melewati deadline/],
+      [bambu.id, at(60), /melewati tanggal yang diminta/],
     ];
     for (const [printer, start, message] of cases) {
       const result = await callTool(run, {

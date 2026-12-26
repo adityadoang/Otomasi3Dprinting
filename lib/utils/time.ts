@@ -41,6 +41,12 @@ export function utcDateToWibLocalInput(dateInput: Date | string): string {
   return wibDate.toISOString().slice(0, 16);
 }
 
+/** ISO berakhiran +07:00, supaya model AI membaca dan menulis jam WIB. */
+export function toWibIso(date: Date): string {
+  const wib = new Date(date.getTime() + WIB_OFFSET_MS);
+  return `${wib.toISOString().slice(0, 19)}+07:00`;
+}
+
 export function addMinutes(date: Date, minutes: number): Date {
   return new Date(date.getTime() + minutes * 60 * 1000);
 }

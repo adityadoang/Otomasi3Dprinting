@@ -1,5 +1,6 @@
 import type { MaterialCode } from "@prisma/client";
 import { db } from "@/lib/db";
+import type { BoundingBoxMm } from "@/lib/geometry/types";
 import { findFreeSlots } from "@/lib/scheduling/find-slots";
 
 /** Perkiraan selesai bila dibayar sekarang, atau alasan belum bisa dibayar. */
@@ -9,6 +10,7 @@ export async function checkFulfillable(input: {
   max_filament_grams: number;
   max_print_minutes: number;
   deadline: Date;
+  box: BoundingBoxMm | null;
 }): Promise<{ finish: Date | null; problem: string | null }> {
   const filaments = await db.filament.findMany({
     where: {
@@ -33,6 +35,7 @@ export async function checkFulfillable(input: {
     duration_minutes: input.max_print_minutes,
     earliest_start: new Date(),
     deadline: input.deadline,
+    box: input.box,
   });
   if (!slots[0]) {
     return {

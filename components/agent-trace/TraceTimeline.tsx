@@ -10,6 +10,8 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { TOOL_TITLE } from "@/lib/utils/labels";
+import { AgentText } from "./AgentText";
 import { ToolCallBlock } from "./ToolCallBlock";
 
 export type TraceStep = {
@@ -22,16 +24,6 @@ export type TraceStep = {
   tool_output: unknown;
   duration_ms: number | null;
   created_at?: string;
-};
-
-const TOOL_TITLE: Record<string, string> = {
-  generate_3d_model_with_sculta: "Membuat model 3D",
-  parse_3d_model_metadata: "Membaca file model",
-  calculate_print_estimate: "Menghitung berat dan waktu",
-  check_filament_inventory: "Memeriksa stok filamen",
-  find_available_printer_slot: "Mencari jadwal mesin",
-  calculate_printing_cost: "Menghitung biaya",
-  create_pending_quotation: "Menyusun penawaran",
 };
 
 const LONG_TEXT = 160;
@@ -73,12 +65,12 @@ function hasError(output: unknown): boolean {
 
 function StepText({ text, className }: { text: string; className?: string }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > LONG_TEXT;
+  const long = text.length > LONG_TEXT || text.trim().split("\n").length > 3;
   return (
     <div className={cn("text-xs leading-5 text-neutral-600", className)}>
-      <p className={cn("break-words", long && !open && "line-clamp-3")}>
-        {text}
-      </p>
+      <div className={cn("break-words", long && !open && "max-h-15 overflow-hidden")}>
+        <AgentText text={text} />
+      </div>
       {long && (
         <button
           type="button"
@@ -167,9 +159,6 @@ function TimelineEntry({
         </div>
         {isTool ? (
           <>
-            <code className="block font-mono text-xs break-all text-ink-soft">
-              {first.tool_name}
-            </code>
             {outcome && (
               <div className="flex gap-1.5">
                 {failed ? (
@@ -190,6 +179,9 @@ function TimelineEntry({
               <summary className="w-fit cursor-pointer text-ink-soft hover:text-ink">
                 Lihat data
               </summary>
+              <code className="mt-2 block font-mono break-all text-ink-soft">
+                {first.tool_name}
+              </code>
               {first.tool_input != null && (
                 <ToolCallBlock label="Masukan" data={first.tool_input} />
               )}

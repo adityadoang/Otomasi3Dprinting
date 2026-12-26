@@ -4,6 +4,7 @@ import { schedulePaidOrder } from "@/lib/critical-actions/schedule-order";
 import { db } from "@/lib/db";
 import { isDemoModeEnabled } from "@/lib/env";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { modelBox } from "@/lib/printers/fit";
 import { serializable } from "@/lib/transaction";
 import { downPaymentOf, paidTotal, reconcileRefund } from "./balance";
 import { checkFulfillable } from "./fulfillment";
@@ -115,7 +116,10 @@ export async function createCheckout(input: {
   const provider = activeProvider();
   const order = await db.order.findFirst({
     where: { id: input.orderId, customer_id: input.customerId },
-    include: { quotations: { where: { status: "SENT_READY" } } },
+    include: {
+      model_file: { select: { geometry_metadata: true } },
+      quotations: { where: { status: "SENT_READY" } },
+    },
   });
   const quotation = order?.quotations[0];
   if (!order || !quotation) {
@@ -129,6 +133,7 @@ export async function createCheckout(input: {
       ...quotation,
       max_filament_grams: Number(quotation.max_filament_grams),
       deadline: order.deadline,
+      box: modelBox(order.model_file?.geometry_metadata),
     });
     if (problem) {
       throw conflict(problem);

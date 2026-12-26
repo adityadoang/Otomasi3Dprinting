@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,8 +13,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import type { SlotConflict } from "@/lib/scheduling/slot-conflict";
 import { formatIdr } from "@/lib/utils/money";
 import { utcDateToWibLocalInput, wibLocalToUtcDate } from "@/lib/utils/time";
+import { SlotConflictNotice } from "./SlotConflictNotice";
 
 export type PrinterOption = {
   id: string;
@@ -56,6 +58,36 @@ export function QuotationEditor({
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [conflict, setConflict] = useState<SlotConflict | null>(null);
+
+  // Jam diperiksa saat dipilih, jadi penjual tidak perlu menyimpan dulu.
+  useEffect(() => {
+    setConflict(null);
+    const start = wibLocalToUtcDate(startLocal);
+    if (!printerId || Number.isNaN(start.getTime())) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const query = new URLSearchParams({
+          printer_id: printerId,
+          start: start.toISOString(),
+        });
+        const res = await fetch(`/api/quotations/${quotationId}/slot?${query}`, {
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { conflict: SlotConflict | null };
+          setConflict(data.conflict);
+        }
+      } catch {
+        // Server tetap memeriksa bentrok saat disimpan.
+      }
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [quotationId, printerId, startLocal]);
 
   const selectedPrinterName =
     activePrinters.find((p) => p.id === printerId)?.name ?? "Pilih mesin";
@@ -96,15 +128,18 @@ export function QuotationEditor({
       });
 
       const data = (await res.json()) as {
-        error?: { code?: string; message?: string };
+        error?: {
+          message?: string;
+          details?: { conflict?: SlotConflict };
+        };
       };
 
       if (!res.ok) {
-        const msg =
-          data.error?.code === "SLOT_CONFLICT"
-            ? `Jadwal bentrok. ${data.error.message}`
-            : (data.error?.message ?? "Gagal menyimpan perubahan.");
-        setErrorMsg(msg);
+        if (data.error?.details?.conflict) {
+          setConflict(data.error.details.conflict);
+        } else {
+          setErrorMsg(data.error?.message ?? "Gagal menyimpan perubahan.");
+        }
         return;
       }
 
@@ -176,6 +211,17 @@ export function QuotationEditor({
         />
       </div>
 
+      {conflict && (
+        <SlotConflictNotice
+          conflict={conflict}
+          busy={isSaving}
+          onPick={(slot) => {
+            setPrinterId(slot.printer_id);
+            setStartLocal(utcDateToWibLocalInput(slot.start));
+          }}
+        />
+      )}
+
       {errorMsg && (
         <div
           className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700"
@@ -196,7 +242,11 @@ export function QuotationEditor({
         >
           Batal
         </Button>
-        <Button type="submit" size="sm" disabled={isSaving}>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={isSaving || conflict !== null}
+        >
           {isSaving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
           Simpan perubahan
         </Button>

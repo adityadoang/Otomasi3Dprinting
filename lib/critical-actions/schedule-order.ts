@@ -1,5 +1,7 @@
 import type { Prisma, Quotation } from "@prisma/client";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import type { BoundingBoxMm } from "@/lib/geometry/types";
+import { modelBox } from "@/lib/printers/fit";
 import { findFreeSlots } from "@/lib/scheduling/find-slots";
 import { serializable } from "@/lib/transaction";
 import { addMinutes } from "@/lib/utils/time";
@@ -9,7 +11,8 @@ import { reserveFilamentStock } from "./reserve-filament-stock";
 async function pickSlot(
   tx: Prisma.TransactionClient,
   quotation: Quotation,
-  now: Date
+  now: Date,
+  box: BoundingBoxMm | null
 ) {
   const { printer_id, proposed_start, max_print_minutes } = quotation;
   if (printer_id && proposed_start && proposed_start >= now) {
@@ -34,6 +37,7 @@ async function pickSlot(
     material_code: quotation.material_code,
     duration_minutes: max_print_minutes,
     earliest_start: now,
+    box,
   });
   if (!slots[0]) {
     throw new AppError(
@@ -51,6 +55,7 @@ export async function schedulePaidOrder(orderId: string) {
     const order = await tx.order.findUnique({
       where: { id: orderId },
       include: {
+        model_file: true,
         quotations: {
           where: { status: "SENT_READY" },
           include: { schedule: true },
@@ -69,7 +74,12 @@ export async function schedulePaidOrder(orderId: string) {
       return quotation.schedule;
     }
 
-    const slot = await pickSlot(tx, quotation, new Date());
+    const slot = await pickSlot(
+      tx,
+      quotation,
+      new Date(),
+      modelBox(order.model_file?.geometry_metadata)
+    );
     const stock = await reserveFilamentStock(tx, {
       material_code: quotation.material_code,
       color_name: quotation.color_name,

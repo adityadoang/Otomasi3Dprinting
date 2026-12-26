@@ -150,6 +150,11 @@ export function ModelPanel({ order }: { order: OrderDetailData }) {
               <p className="mt-0.5 text-neutral-600">
                 {FINISHING_LABEL[order.post_processing]}
               </p>
+              {order.color_request && (
+                <p className="mt-0.5 text-neutral-600">
+                  Pembeli meminta warna {order.color_request}
+                </p>
+              )}
             </div>
           </div>
           <dl>

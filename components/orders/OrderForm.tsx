@@ -7,6 +7,7 @@ import {
   Calculator,
   Loader2,
   Minus,
+  Palette,
   Plus,
   ShieldCheck,
   Wallet,
@@ -96,12 +97,18 @@ const NEXT_STEPS = [
   },
 ];
 
+/** Pilihan untuk warna yang tidak ada di stok; agen mencari yang terdekat. */
+const OTHER_COLOR = "__lain";
+
 const orderFormSchema = z.object({
   customer_id: z.string().uuid("Pilih pemesannya dulu."),
   material_code: z.enum(["PLA", "PETG", "ABS", "RESIN_STD"], {
     message: "Pilih bahan cetaknya.",
   }),
-  color_name: z.string().min(1, "Belum ada warna yang tersedia untuk bahan ini."),
+  color_name: z
+    .string()
+    .min(1, "Pilih atau tulis warna yang kamu inginkan.")
+    .max(50, "Nama warna maksimal 50 karakter."),
   quantity: z
     .number({ message: "Jumlah harus berupa angka." })
     .int("Jumlah harus bilangan bulat.")
@@ -184,6 +191,7 @@ export function OrderForm({
     visibleMaterials[0]?.code ?? "PLA"
   );
   const [chosenColor, setColorName] = useState("Putih");
+  const [customColor, setCustomColor] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [postProcessing, setPostProcessing] = useState<string>("NONE");
   const [deadlineLocal, setDeadlineLocal] = useState<string>(() => {
@@ -208,9 +216,13 @@ export function OrderForm({
 
   const colors = filaments.filter((f) => f.material_code === materialCode);
   const inStock = colors.filter((f) => f.available_grams >= 1);
-  const filament =
-    inStock.find((f) => f.color_name === chosenColor) ?? inStock[0];
-  const colorName = filament?.color_name ?? "";
+  const wantsOther = chosenColor === OTHER_COLOR && inStock.length > 0;
+  const filament = wantsOther
+    ? undefined
+    : (inStock.find((f) => f.color_name === chosenColor) ?? inStock[0]);
+  const colorName = wantsOther
+    ? customColor.trim()
+    : (filament?.color_name ?? "");
 
   useEffect(() => {
     if (!selectedFile) {
@@ -495,9 +507,10 @@ export function OrderForm({
               <ChoiceCards
                 legend={`Warna ${MATERIAL_LABEL[materialCode]}`}
                 name="color"
-                value={colorName}
+                value={wantsOther ? OTHER_COLOR : colorName}
                 onChange={setColorName}
-                choices={colors.map((option) => ({
+                choices={[
+                  ...colors.map((option) => ({
                   value: option.color_name,
                   label: option.color_name,
                   note: option.available_grams < 1 ? "Stok habis" : undefined,
@@ -510,8 +523,43 @@ export function OrderForm({
                       size={80}
                     />
                   ),
-                }))}
+                })),
+                  ...(inStock.length > 0
+                    ? [
+                        {
+                          value: OTHER_COLOR,
+                          label: "Warna lain",
+                          note: "Tulis sendiri",
+                          image: (
+                            <span className="flex h-20 w-20 items-center justify-center rounded-full border border-dashed border-neutral-400">
+                              <Palette
+                                className="h-6 w-6"
+                                strokeWidth={1.5}
+                                aria-hidden
+                              />
+                            </span>
+                          ),
+                        },
+                      ]
+                    : []),
+                ]}
               />
+            )}
+            {wantsOther && (
+              <div className="space-y-2">
+                <Label htmlFor="custom-color">Warna yang kamu inginkan</Label>
+                <Input
+                  id="custom-color"
+                  maxLength={50}
+                  value={customColor}
+                  onChange={(event) => setCustomColor(event.target.value)}
+                  placeholder="Misalnya biru langit"
+                />
+                <p className="text-xs text-ink-soft">
+                  Agen AI memilih warna terdekat dari stok. Kamu melihat
+                  hasilnya sebelum membayar.
+                </p>
+              </div>
             )}
             <FieldError message={fieldErrors.color_name} />
             <ChoiceCards
@@ -578,7 +626,7 @@ export function OrderForm({
                 maxLength={2000}
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
-                placeholder="Misalnya bagian mana yang harus rapi. Boleh dikosongkan."
+                placeholder="Misalnya dipakai di luar ruangan atau menahan beban. Agen memakainya untuk menyarankan bahan."
               />
               <FieldError message={fieldErrors.notes} />
             </div>

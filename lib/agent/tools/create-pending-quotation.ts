@@ -3,8 +3,10 @@ import { tool } from "ai";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { createWithNextCode } from "@/lib/document-code";
+import { fitsPrinter, modelBox } from "@/lib/printers/fit";
 import { computeQuote } from "@/lib/quotations/compute-quote";
-import { addMinutes } from "@/lib/utils/time";
+import { plainAgentText } from "@/lib/utils/agent-text";
+import { addMinutes, toWibIso } from "@/lib/utils/time";
 import type { AgentRunContext } from "./context";
 
 // Agen butuh beberapa detik antara mencari slot dan menyimpan draf.
@@ -14,7 +16,11 @@ class QuotationInputError extends Error {}
 
 /** Slot usulan agen diperiksa ulang; waktu selesai selalu dihitung server. */
 async function resolveSlot(
-  order: { material_code: MaterialCode; deadline: Date },
+  order: {
+    material_code: MaterialCode;
+    deadline: Date;
+    model_file: { geometry_metadata: unknown } | null;
+  },
   printerId: string,
   startIso: string,
   durationMinutes: number,
@@ -31,12 +37,22 @@ async function resolveSlot(
       "Mesin usulan tidak aktif atau tidak mendukung material pesanan.",
     );
   }
+  if (
+    !fitsPrinter(
+      modelBox(order.model_file?.geometry_metadata),
+      printer.build_volume_mm,
+    )
+  ) {
+    throw new QuotationInputError(
+      `Model ini tidak muat di ${printer.name}. Pakai mesin dari find_available_printer_slot.`,
+    );
+  }
   if (start.getTime() < Date.now() - START_TOLERANCE_MS) {
     throw new QuotationInputError("Waktu mulai usulan sudah lewat.");
   }
   if (end > order.deadline) {
     throw new QuotationInputError(
-      `Cetak ${durationMinutes} menit dari waktu mulai usulan melewati deadline.`,
+      `Cetak ${durationMinutes} menit dari waktu mulai usulan melewati tanggal yang diminta.`,
     );
   }
   const conflict = await db.machineSchedule.findFirst({
@@ -54,6 +70,32 @@ async function resolveSlot(
     );
   }
   return { printer_id: printer.id, proposed_start: start, proposed_end: end };
+}
+
+/** Warna yang disimpan harus ada di stok, bukan karangan agen. */
+async function resolveColor(
+  order: { material_code: MaterialCode; color_name: string },
+  chosen: string,
+): Promise<string> {
+  const rows = await db.filament.findMany({
+    where: { material_code: order.material_code },
+  });
+  const wanted = chosen.trim().toLowerCase();
+  const match = rows.find((f) => f.color_name.trim().toLowerCase() === wanted);
+  if (match) {
+    return match.color_name;
+  }
+  const inStock = rows.filter(
+    (f) => Number(f.stock_grams) - Number(f.reserved_grams) > 0,
+  );
+  if (inStock.length === 0) {
+    return order.color_name;
+  }
+  throw new QuotationInputError(
+    `Warna ${chosen} tidak ada di stok. Pilih yang paling mendekati dari: ${inStock
+      .map((f) => `${f.color_name} (${f.color_hex})`)
+      .join(", ")}.`,
+  );
 }
 
 async function latestQuotationCode(
@@ -76,7 +118,7 @@ export const createPendingQuotationTool = (run: AgentRunContext) =>
         .string()
         .min(1)
         .max(50)
-        .describe("Warna pesanan, atau warna alternatif bila stoknya kurang"),
+        .describe("Warna dari stok: warna yang diminta, atau yang paling mendekati bila tidak tersedia"),
       infill_percent: z.number().int().min(10).max(100).default(20),
       wall_loops: z.number().int().min(1).max(6).default(2),
       proposed_printer_id: z.string().uuid().nullable(),
@@ -107,6 +149,8 @@ export const createPendingQuotationTool = (run: AgentRunContext) =>
         }
 
         const { order } = agentRun;
+        const requested = order.color_request ?? order.color_name;
+        const colorName = await resolveColor(order, input.color_name);
         const quote = await computeQuote(
           {
             material_code: order.material_code,
@@ -114,7 +158,7 @@ export const createPendingQuotationTool = (run: AgentRunContext) =>
             post_processing: order.post_processing,
             geometry_metadata: order.model_file?.geometry_metadata,
           },
-          input,
+          { ...input, color_name: colorName },
         );
         const slot =
           input.proposed_printer_id && input.proposed_start_iso
@@ -135,18 +179,30 @@ export const createPendingQuotationTool = (run: AgentRunContext) =>
                 agent_run_id: run.runId,
                 status: "PENDING_APPROVAL",
                 material_code: order.material_code,
-                color_name: input.color_name,
+                color_name: colorName,
                 quantity: order.quantity,
-                reasoning_summary: input.reasoning_summary,
+                reasoning_summary: plainAgentText(input.reasoning_summary),
                 ...quote,
                 ...slot,
               },
             });
 
-            await tx.order.update({
-              where: { id: order.id },
-              data: { status: "AWAITING_APPROVAL" },
+            const { count } = await tx.order.updateMany({
+              where: { id: order.id, status: { not: "CANCELLED" } },
+              data: {
+                status: "AWAITING_APPROVAL",
+                color_name: colorName,
+                color_request:
+                  requested.trim().toLowerCase() === colorName.toLowerCase()
+                    ? null
+                    : requested,
+              },
             });
+            if (count === 0) {
+              throw new QuotationInputError(
+                "Pesanan ini sudah ditolak penjual. Hentikan prosesnya.",
+              );
+            }
 
             return quotation;
           });
@@ -183,8 +239,8 @@ function describeQuotation(q: Quotation) {
     hpp_idr: q.hpp_idr,
     rounded_price_idr: q.rounded_price_idr,
     max_price_idr: q.max_price_idr,
-    proposed_start: q.proposed_start?.toISOString() ?? null,
-    proposed_end: q.proposed_end?.toISOString() ?? null,
-    created_at: q.created_at.toISOString(),
+    proposed_start: q.proposed_start && toWibIso(q.proposed_start),
+    proposed_end: q.proposed_end && toWibIso(q.proposed_end),
+    created_at: toWibIso(q.created_at),
   };
 }

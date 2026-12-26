@@ -1,4 +1,4 @@
-import { formatDuration, formatGrams } from "@/lib/utils/labels";
+import { formatDuration, formatGrams, MATERIAL_LABEL } from "@/lib/utils/labels";
 import { formatIdr } from "@/lib/utils/money";
 import { formatWibDateTime } from "@/lib/utils/time";
 
@@ -9,6 +9,8 @@ type Output = {
   filament_grams_total?: number;
   print_minutes_total?: number;
   recommendation?: string;
+  recommended_material?: string;
+  summary_id?: string;
   candidate_slots?: { printer_name: string; start_iso: string }[];
   reason_if_not_found?: string | null;
   rounded_price_idr?: number;
@@ -39,6 +41,11 @@ export function summarizeToolResult(
         output.print_minutes_total !== undefined
       ) {
         return `${formatGrams(output.filament_grams_total)}, ${formatDuration(output.print_minutes_total)}`;
+      }
+      break;
+    case "recommend_filament_material":
+      if (output.recommended_material && output.summary_id) {
+        return `Disarankan ${MATERIAL_LABEL[output.recommended_material]}. ${output.summary_id}`;
       }
       break;
     case "check_filament_inventory":
